@@ -1,0 +1,153 @@
+// The policy envelope: the code that decides whether an order may be dispatched.
+//
+// This is deliberately code and not prompt text. A hallucinating model can propose an
+// order that flies a unit through the ceiling; it cannot make one pass this function.
+// Every order goes through here regardless of who issued it — pilot orders skip the
+// approval queue but still hit hard limits.
+//
+// Concepts ported from FLAI_GCS_Version/frontend/src/lib/swarmSafety.ts.
+
+import type { Command, Order, UnitTarget } from "./command.js";
+import { distanceMeters } from "./geodesy.js";
+import { plan } from "./plan.js";
+import type { LatLng, Meters } from "./types.js";
+import { unitsById, type WorldState } from "./world.js";
+
+export type Envelope = {
+  /** Reference point for the geofence — usually the launch site. */
+  home: LatLng;
+  geofenceRadiusM: Meters;
+  altCeilingM: Meters;
+  altFloorM: Meters;
+  minSpacingM: Meters;
+  batteryReservePct: number;
+  /** Cap on how many units one agent may command in a single order. Pilots are exempt. */
+  maxUnitsPerAgent: number;
+};
+
+/**
+ * Conservative civilian defaults. 120 m is the common small-UAS ceiling; 5 m spacing is
+ * a working floor for multicopters given GPS noise and rotor wash.
+ */
+export const DEFAULT_ENVELOPE: Omit<Envelope, "home"> = {
+  geofenceRadiusM: 1_000,
+  altCeilingM: 120,
+  altFloorM: 0,
+  minSpacingM: 5,
+  batteryReservePct: 20,
+  maxUnitsPerAgent: 12,
+};
+
+export type Rule =
+  | "alt_ceiling"
+  | "alt_floor"
+  | "geofence"
+  | "min_spacing"
+  | "battery_reserve"
+  | "max_units"
+  | "unplannable";
+
+export type Violation = { rule: Rule; message: string };
+
+export type Verdict =
+  /** Dispatch it. Carries the resolved targets so the caller need not re-plan. */
+  | { kind: "pass"; targets: UnitTarget[] }
+  /** Refuse it. The message is written to be fed back to an agent as tool output. */
+  | { kind: "violate"; violations: Violation[] }
+  /** Legal but beyond delegated authority — queue for operator approval. */
+  | { kind: "exceeds-authority"; reasons: Violation[]; targets: UnitTarget[] };
+
+/** Float slack so a formation generated exactly at the floor is not falsely refused. */
+const SPACING_SLACK_M = 0.01;
+
+/** Commands a unit must always be allowed to execute, whatever its battery state. */
+const RECOVERY_VERBS = new Set<Command["verb"]>(["land", "halt"]);
+
+export function check(order: Order, envelope: Envelope, world: WorldState): Verdict {
+  const { command } = order;
+
+  let targets: UnitTarget[];
+  try {
+    targets = plan(command, world);
+  } catch (err) {
+    // A command that cannot be planned — unknown unit, missing position — is refused
+    // here rather than thrown, so an agent receives it as correctable tool output.
+    return {
+      kind: "violate",
+      violations: [{ rule: "unplannable", message: String(err instanceof Error ? err.message : err) }],
+    };
+  }
+
+  const violations: Violation[] = [];
+
+  // --- Hard limits: bind everyone, including the pilot. ---
+
+  for (const t of targets) {
+    if (t.altRelM != null && t.altRelM > envelope.altCeilingM) {
+      violations.push({
+        rule: "alt_ceiling",
+        message: `alt_ceiling: ${t.unitId} commanded to ${t.altRelM} m, ceiling is ${envelope.altCeilingM} m`,
+      });
+    }
+    if (t.altRelM != null && t.altRelM < envelope.altFloorM) {
+      violations.push({
+        rule: "alt_floor",
+        message: `alt_floor: ${t.unitId} commanded to ${t.altRelM} m, floor is ${envelope.altFloorM} m`,
+      });
+    }
+    if (t.at) {
+      const d = distanceMeters(envelope.home.lat, envelope.home.lng, t.at.lat, t.at.lng);
+      if (d > envelope.geofenceRadiusM) {
+        violations.push({
+          rule: "geofence",
+          message: `geofence: ${t.unitId} destination is ${d.toFixed(0)} m from home, limit is ${envelope.geofenceRadiusM} m`,
+        });
+      }
+    }
+  }
+
+  // Spacing only constrains commands that actually place units somewhere.
+  const placed = targets.filter((t) => t.at != null);
+  const threshold = envelope.minSpacingM - SPACING_SLACK_M;
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      const a = placed[i]!;
+      const b = placed[j]!;
+      const d = distanceMeters(a.at!.lat, a.at!.lng, b.at!.lat, b.at!.lng);
+      if (d < threshold) {
+        violations.push({
+          rule: "min_spacing",
+          message: `min_spacing: ${a.unitId}↔${b.unitId} would be ${d.toFixed(1)} m apart, floor is ${envelope.minSpacingM} m`,
+        });
+      }
+    }
+  }
+
+  if (violations.length > 0) return { kind: "violate", violations };
+
+  // --- Authority limits: legal, but need a human to say yes. ---
+
+  const reasons: Violation[] = [];
+
+  if (!RECOVERY_VERBS.has(command.verb)) {
+    for (const unit of unitsById(world, command.units)) {
+      if (unit.batteryPct < envelope.batteryReservePct) {
+        reasons.push({
+          rule: "battery_reserve",
+          message: `battery_reserve: ${unit.id} at ${unit.batteryPct}%, reserve is ${envelope.batteryReservePct}%`,
+        });
+      }
+    }
+  }
+
+  if (order.issuedBy.kind === "agent" && command.units.length > envelope.maxUnitsPerAgent) {
+    reasons.push({
+      rule: "max_units",
+      message: `max_units: agent ${order.issuedBy.agentId} commanded ${command.units.length} units, cap is ${envelope.maxUnitsPerAgent}`,
+    });
+  }
+
+  if (reasons.length > 0) return { kind: "exceeds-authority", reasons, targets };
+
+  return { kind: "pass", targets };
+}
