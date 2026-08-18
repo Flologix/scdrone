@@ -1,0 +1,48 @@
+import { describe, expect, test } from "vitest";
+import { VERBS, isVerb, unitsOf, type Command } from "./command.js";
+
+const sample: Record<string, Command> = {
+  goto: { verb: "goto", units: ["a", "b"], at: { lat: 45, lng: -75 } },
+  form_up: { verb: "form_up", units: ["a"], shape: "wedge" },
+  takeoff: { verb: "takeoff", units: ["a"], alt: 20 },
+  land: { verb: "land", units: ["a"] },
+  halt: { verb: "halt", units: ["a"] },
+  orbit: { verb: "orbit", units: ["a"], around: { lat: 45, lng: -75 }, radius: 50 },
+  follow: { verb: "follow", units: ["a"], target: "b" },
+  look_at: { verb: "look_at", units: ["a"], at: { lat: 45, lng: -75 } },
+};
+
+describe("VERBS", () => {
+  test("has exactly the eight verbs in the spec", () => {
+    expect([...VERBS].sort()).toEqual(
+      ["follow", "form_up", "goto", "halt", "land", "look_at", "orbit", "takeoff"],
+    );
+  });
+
+  test("every verb has a sample command in this test file", () => {
+    for (const v of VERBS) expect(sample[v]).toBeDefined();
+  });
+});
+
+describe("isVerb", () => {
+  test("accepts every catalogued verb", () => {
+    for (const v of VERBS) expect(isVerb(v)).toBe(true);
+  });
+
+  test("rejects anything else", () => {
+    expect(isVerb("fly")).toBe(false);
+    expect(isVerb("")).toBe(false);
+    expect(isVerb("GOTO")).toBe(false);
+  });
+});
+
+describe("unitsOf", () => {
+  test("returns the units of any command", () => {
+    for (const v of VERBS) expect(unitsOf(sample[v]!)).toEqual(expect.arrayContaining(["a"]));
+  });
+
+  test("does not include a follow target in the unit list", () => {
+    // The target is the thing being followed, not a unit receiving the order.
+    expect(unitsOf(sample.follow!)).toEqual(["a"]);
+  });
+});
