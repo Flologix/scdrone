@@ -1,1 +1,64 @@
-export const VERSION = "0.0.0";
+// The public surface of @scdrone/commands.
+//
+// Everything exported here is pure: no I/O, no clock, no randomness. That is what lets
+// the browser and the server run identical code — the browser to draw a ghost preview,
+// the server to dispatch the real order.
+//
+// `hungarian` is deliberately not exported. It is an implementation detail of slot
+// assignment, and callers that reach for it are solving the wrong problem.
+
+export type { AgentId, Bearing, LatLng, Meters, OrderId, UnitId } from "./types.js";
+
+export { distanceMeters, getBearing, movePoint, offsetMeters } from "./geodesy.js";
+
+export {
+  FORMATION_IDS,
+  FORMATION_LABELS,
+  normalizeFormationId,
+  type FormationId,
+} from "./formations.js";
+
+export {
+  clampSpacingForVehicle,
+  DEFAULT_SPACING_M,
+  getFormationPositions,
+  VEHICLE_MIN_SPACING_M,
+  type VehicleClass,
+} from "./formationGeometry.js";
+
+export { assignNearestSlots, assignSlotIndices, type PositionedUnit } from "./slots.js";
+
+export {
+  centroidOf,
+  positionedUnits,
+  unitsById,
+  type Unit,
+  type UnitTier,
+  type WorldState,
+} from "./world.js";
+
+export {
+  isVerb,
+  unitsOf,
+  VERBS,
+  type Command,
+  type Issuer,
+  type Order,
+  type UnitTarget,
+  type Verb,
+} from "./command.js";
+
+export { plan } from "./plan.js";
+
+export {
+  check,
+  DEFAULT_ENVELOPE,
+  type Envelope,
+  type Rule,
+  type Verdict,
+  type Violation,
+} from "./envelope.js";
+
+export { deconflict, type Claim, type Conflict } from "./deconflict.js";
+
+export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
