@@ -248,16 +248,27 @@ describe("getBearing", () => {
     expect(getBearing(45, -75, 46, -75)).toBeCloseTo(0, 4);
   });
 
-  test("due east is 90", () => {
-    expect(getBearing(45, -75, 45, -74)).toBeCloseTo(90, 1);
+  test("due east is 90 at formation scale", () => {
+    // ~79 m baseline — the scale this library actually operates at.
+    expect(getBearing(45, -75, 45, -74.999)).toBeCloseTo(90, 2);
   });
 
   test("due south is 180", () => {
     expect(getBearing(46, -75, 45, -75)).toBeCloseTo(180, 4);
   });
 
-  test("due west is 270", () => {
-    expect(getBearing(45, -74, 45, -75)).toBeCloseTo(270, 1);
+  test("due west is 270 at formation scale", () => {
+    expect(getBearing(45, -74.999, 45, -75)).toBeCloseTo(270, 2);
+  });
+
+  test("a parallel is not a great circle away from the equator", () => {
+    // Heading to a point due east on the same parallel, the great-circle path bows
+    // poleward, so the INITIAL bearing is under 90. This is correct spherical geometry,
+    // not an error — at a 78.7 km baseline the deviation is ~0.354 degrees. Asserted
+    // explicitly so the behaviour is documented rather than rediscovered as a bug.
+    expect(getBearing(45, -75, 45, -74)).toBeCloseTo(89.6464, 3);
+    // The clincher: at the equator the parallel IS a great circle, so it is exactly 90.
+    expect(getBearing(0, -75, 0, -74)).toBeCloseTo(90, 9);
   });
 
   test("never returns a negative bearing", () => {
@@ -393,7 +404,7 @@ export function offsetMeters(
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/geodesy.test.ts`
-Expected: PASS — 15 tests.
+Expected: PASS — 16 tests.
 
 - [ ] **Step 6: Commit**
 
@@ -3181,7 +3192,7 @@ Expected: PASS — 10 tests.
 - [ ] **Step 5: Run the full suite**
 
 Run: `cd ~/Projects/scdrone && npm test`
-Expected: PASS — 152 tests across 12 files, 0 failures.
+Expected: PASS — 153 tests across 12 files, 0 failures.
 
 - [ ] **Step 6: Verify types compile clean**
 
@@ -3238,7 +3249,7 @@ What this plan implements, and where the rest lands.
 
 Plan 1 is complete when all of the following hold:
 
-- [ ] `npm test` passes with 152 tests, 0 failures
+- [ ] `npm test` passes with 153 tests, 0 failures
 - [ ] `npm run typecheck` exits 0
 - [ ] `npm run build` exits 0 and emits declarations
 - [ ] `packages/commands/package.json` has no `dependencies` key
