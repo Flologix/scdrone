@@ -66,7 +66,7 @@ lifetime must be independent of any browser session.
 
 ### 2.2 Repo layout
 
-A pnpm workspace, so the runtime and web app share types without a publish step:
+An npm workspace, so the runtime and web app share types without a publish step:
 
 ```
 scdrone/

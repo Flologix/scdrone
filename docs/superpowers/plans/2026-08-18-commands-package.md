@@ -6,7 +6,7 @@
 
 **Architecture:** Every function in this package is pure: inputs to outputs, no I/O, no clock, no randomness (the one pseudo-random formation takes an explicit seed). This is what makes the whole system testable and what lets the browser call `plan()` for ghost previews while the server calls the identical function for dispatch. Nothing here imports from any other scdrone package.
 
-**Tech Stack:** TypeScript 5.7 (ESM, strict), pnpm workspaces, Vitest.
+**Tech Stack:** TypeScript 5.7 (ESM, strict), npm workspaces, Vitest.
 
 **Source material:** Geometry and slot-assignment code is ported from `~/Projects/FLAI_GCS_Version/frontend/src/lib/`. Paths are given per task. Port means *copy the algorithm, rewrite the module boundary* — the originals carry app-specific imports that must not come along.
 
@@ -39,7 +39,7 @@ Each `.ts` file has a sibling `.test.ts`.
 ## Task 1: Workspace scaffold
 
 **Files:**
-- Create: `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.gitignore` (exists — verify)
+- Create: `package.json`, `tsconfig.base.json`, `.gitignore` (exists — verify)
 - Create: `packages/commands/package.json`, `packages/commands/tsconfig.json`, `packages/commands/vitest.config.ts`
 
 - [ ] **Step 1: Create the root workspace manifest**
@@ -50,23 +50,16 @@ Each `.ts` file has a sibling `.test.ts`.
   "name": "scdrone",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@9.15.0",
+  "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck",
-    "build": "pnpm -r build"
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
   },
   "devDependencies": {
     "typescript": "^5.7.2"
   }
 }
-```
-
-`pnpm-workspace.yaml`:
-```yaml
-packages:
-  - "packages/*"
-  - "apps/*"
 ```
 
 - [ ] **Step 2: Create the shared TypeScript config**
@@ -153,9 +146,9 @@ export default defineConfig({
 
 Run:
 ```bash
-cd ~/Projects/scdrone && pnpm install
+cd ~/Projects/scdrone && npm install
 ```
-Expected: resolves and writes `pnpm-lock.yaml`, creates `node_modules/`. No errors.
+Expected: resolves and writes `package-lock.json`, creates `node_modules/`. No errors.
 
 - [ ] **Step 5: Verify the empty test suite runs**
 
@@ -174,7 +167,7 @@ test("package loads", () => {
 });
 ```
 
-Run: `cd ~/Projects/scdrone && pnpm -r test`
+Run: `cd ~/Projects/scdrone && npm test`
 Expected: `1 passed`.
 
 Note the `.js` extension in the import despite the file being `.ts` — that's required by `moduleResolution: bundler` with `verbatimModuleSyntax`. Every intra-package import in this plan follows the same convention.
@@ -184,7 +177,7 @@ Note the `.js` extension in the import despite the file being `.ts` — that's r
 ```bash
 cd ~/Projects/scdrone
 git add -A
-git commit -m "chore: pnpm workspace scaffold with @scdrone/commands package"
+git commit -m "chore: npm workspace scaffold with @scdrone/commands package"
 ```
 
 ---
@@ -324,7 +317,7 @@ describe("offsetMeters", () => {
 
 - [ ] **Step 3: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/geodesy.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/geodesy.test.ts`
 Expected: FAIL — `Failed to resolve import "./geodesy.js"`.
 
 - [ ] **Step 4: Write the implementation**
@@ -399,7 +392,7 @@ export function offsetMeters(
 
 - [ ] **Step 5: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/geodesy.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/geodesy.test.ts`
 Expected: PASS — 15 tests.
 
 - [ ] **Step 6: Commit**
@@ -481,7 +474,7 @@ describe("normalizeFormationId", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/formations.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/formations.test.ts`
 Expected: FAIL — `Failed to resolve import "./formations.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -544,7 +537,7 @@ export function normalizeFormationId(raw: string): FormationId | null {
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/formations.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/formations.test.ts`
 Expected: PASS — 6 tests.
 
 - [ ] **Step 5: Commit**
@@ -745,7 +738,7 @@ describe("DEFAULT_SPACING_M", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/formationGeometry.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/formationGeometry.test.ts`
 Expected: FAIL — `Failed to resolve import "./formationGeometry.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -879,13 +872,13 @@ than a silent fallback to column.
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/formationGeometry.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/formationGeometry.test.ts`
 Expected: PASS — 19 tests.
 
 - [ ] **Step 5: Verify the exhaustiveness guarantee**
 
 Temporarily add `"box"` to `FORMATION_IDS` in `formations.ts`, then run:
-`cd ~/Projects/scdrone/packages/commands && pnpm typecheck`
+`cd ~/Projects/scdrone/packages/commands && npx tsc --noEmit`
 Expected: FAIL — `Function lacks ending return statement and return type does not include 'undefined'`.
 Remove `"box"` again and re-run typecheck. Expected: clean.
 
@@ -992,7 +985,7 @@ describe("hungarian", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/hungarian.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/hungarian.test.ts`
 Expected: FAIL — `Failed to resolve import "./hungarian.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -1089,7 +1082,7 @@ export function hungarian(cost: readonly (readonly number[])[]): number[] {
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/hungarian.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/hungarian.test.ts`
 Expected: PASS — 8 tests.
 
 - [ ] **Step 5: Verify there are no imports**
@@ -1197,7 +1190,7 @@ describe("assignNearestSlots", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/slots.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/slots.test.ts`
 Expected: FAIL — `Failed to resolve import "./slots.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -1286,7 +1279,7 @@ export function assignNearestSlots(
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/slots.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/slots.test.ts`
 Expected: PASS — 10 tests.
 
 - [ ] **Step 5: Commit**
@@ -1378,7 +1371,7 @@ describe("centroidOf", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/world.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/world.test.ts`
 Expected: FAIL — `Failed to resolve import "./world.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -1472,7 +1465,7 @@ export function centroidOf(points: readonly LatLng[]): LatLng {
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/world.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/world.test.ts`
 Expected: PASS — 9 tests.
 
 - [ ] **Step 5: Commit**
@@ -1549,7 +1542,7 @@ describe("unitsOf", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/command.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/command.test.ts`
 Expected: FAIL — `Failed to resolve import "./command.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -1638,7 +1631,7 @@ export function unitsOf(command: Command): readonly UnitId[] {
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/command.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/command.test.ts`
 Expected: PASS — 6 tests.
 
 - [ ] **Step 5: Commit**
@@ -1890,7 +1883,7 @@ describe("purity", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/plan.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/plan.test.ts`
 Expected: FAIL — `Failed to resolve import "./plan.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -2038,7 +2031,7 @@ export function plan(command: Command, world: WorldState): UnitTarget[] {
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/plan.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/plan.test.ts`
 Expected: PASS — 23 tests.
 
 - [ ] **Step 5: Commit**
@@ -2267,7 +2260,7 @@ describe("purity", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/envelope.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/envelope.test.ts`
 Expected: FAIL — `Failed to resolve import "./envelope.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -2431,7 +2424,7 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/envelope.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/envelope.test.ts`
 Expected: PASS — 19 tests.
 
 - [ ] **Step 5: Commit**
@@ -2549,7 +2542,7 @@ describe("determinism", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/deconflict.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/deconflict.test.ts`
 Expected: FAIL — `Failed to resolve import "./deconflict.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -2646,7 +2639,7 @@ export function deconflict(claims: readonly Claim[], minSpacingM: Meters): Confl
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/deconflict.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/deconflict.test.ts`
 Expected: PASS — 9 tests.
 
 - [ ] **Step 5: Commit**
@@ -2790,7 +2783,7 @@ describe("parseToolCall", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/tools.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/tools.test.ts`
 Expected: FAIL — `Failed to resolve import "./tools.js"`.
 
 - [ ] **Step 3: Write the implementation**
@@ -2970,7 +2963,7 @@ export function parseToolCall(name: string, args: Record<string, unknown>): Comm
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/tools.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/tools.test.ts`
 Expected: PASS — 18 tests.
 
 - [ ] **Step 5: Commit**
@@ -3107,7 +3100,7 @@ describe("end-to-end: tool call to targets", () => {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/index.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/index.test.ts`
 Expected: FAIL — `api.VERBS is undefined` (index.ts still only exports `VERSION`).
 
 - [ ] **Step 3: Write the barrel export**
@@ -3182,17 +3175,17 @@ export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cd ~/Projects/scdrone/packages/commands && pnpm vitest run src/index.test.ts`
+Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/index.test.ts`
 Expected: PASS — 10 tests.
 
 - [ ] **Step 5: Run the full suite**
 
-Run: `cd ~/Projects/scdrone && pnpm -r test`
+Run: `cd ~/Projects/scdrone && npm test`
 Expected: PASS — 152 tests across 12 files, 0 failures.
 
 - [ ] **Step 6: Verify types compile clean**
 
-Run: `cd ~/Projects/scdrone && pnpm -r typecheck`
+Run: `cd ~/Projects/scdrone && npm run typecheck`
 Expected: no output, exit 0.
 
 - [ ] **Step 7: Verify the zero-dependency constraint holds**
@@ -3206,7 +3199,7 @@ Expected: `OK: zero runtime dependencies`.
 
 - [ ] **Step 8: Verify the package builds**
 
-Run: `cd ~/Projects/scdrone && pnpm -r build`
+Run: `cd ~/Projects/scdrone && npm run build`
 Expected: exit 0, `packages/commands/dist/` populated with `.js` and `.d.ts` files.
 
 - [ ] **Step 9: Commit**
@@ -3245,9 +3238,9 @@ What this plan implements, and where the rest lands.
 
 Plan 1 is complete when all of the following hold:
 
-- [ ] `pnpm -r test` passes with 152 tests, 0 failures
-- [ ] `pnpm -r typecheck` exits 0
-- [ ] `pnpm -r build` exits 0 and emits declarations
+- [ ] `npm test` passes with 152 tests, 0 failures
+- [ ] `npm run typecheck` exits 0
+- [ ] `npm run build` exits 0 and emits declarations
 - [ ] `packages/commands/package.json` has no `dependencies` key
 - [ ] Adding a formation id without geometry is a compile error (verified in Task 4 Step 5)
 - [ ] `hungarian` is not reachable from the package index
