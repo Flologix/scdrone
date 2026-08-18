@@ -72,3 +72,38 @@ describe("assignNearestSlots", () => {
     expect(assignNearestSlots([], [at(45, -75)])).toEqual([]);
   });
 });
+
+describe("non-crossing guarantee", () => {
+  /** Do segments p1→p2 and p3→p4 properly cross? */
+  function segmentsCross(p1: LatLng, p2: LatLng, p3: LatLng, p4: LatLng): boolean {
+    const side = (a: LatLng, b: LatLng, c: LatLng) =>
+      (b.lng - a.lng) * (c.lat - a.lat) - (b.lat - a.lat) * (c.lng - a.lng);
+    const d1 = side(p3, p4, p1);
+    const d2 = side(p3, p4, p2);
+    const d3 = side(p1, p2, p3);
+    const d4 = side(p1, p2, p4);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  }
+
+  test("assignment paths never cross, over 2000 deterministic configurations", () => {
+    // A safety property, not a nicety: crossing transition paths mean two aircraft
+    // trade places through the same airspace. It holds only because the cost matrix
+    // uses true distance — with squared distance this same sweep yields 592 crossings.
+    let crossings = 0;
+    for (let t = 0; t < 2000; t++) {
+      const n = 2 + (t % 8);
+      const units = Array.from({ length: n }, (_, i) =>
+        at(45 + ((t * 37 + i * 61) % 1000) / 100000, -75 + ((t * 17 + i * 43) % 1000) / 100000));
+      const slots = Array.from({ length: n }, (_, i) =>
+        at(45 + ((t * 23 + i * 71) % 1000) / 100000, -75 + ((t * 53 + i * 29) % 1000) / 100000));
+      const idx = assignSlotIndices(units, slots);
+      for (let a = 0; a < n; a++) {
+        for (let b = a + 1; b < n; b++) {
+          if (idx[a]! < 0 || idx[b]! < 0) continue;
+          if (segmentsCross(units[a]!, slots[idx[a]!]!, units[b]!, slots[idx[b]!]!)) crossings++;
+        }
+      }
+    }
+    expect(crossings).toBe(0);
+  });
+});
