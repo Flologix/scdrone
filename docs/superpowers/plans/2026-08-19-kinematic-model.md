@@ -208,7 +208,7 @@ export const cross = (a: Vec3, b: Vec3): Vec3 => ({
 - [ ] **Step 5: Run the test to verify it passes**
 
 Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/vec3.test.ts`
-Expected: PASS — 17 tests.
+Expected: PASS — 18 tests.
 
 - [ ] **Step 6: Commit**
 
