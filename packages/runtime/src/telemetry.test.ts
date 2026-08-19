@@ -85,3 +85,45 @@ describe("parseTelemetry", () => {
     expect(b.headingDeg).toBeCloseTo(350, 6);
   });
 });
+
+describe("velocity", () => {
+  test("converts NED to ENU, flipping down into up", () => {
+    const s = parseTelemetry(
+      JSON.stringify({ latitude: 45, longitude: -75, vel_n_m_s: 3, vel_e_m_s: 4, vel_d_m_s: -2 }),
+      1,
+    )!;
+    // down = -2 means climbing at 2 m/s
+    expect(s.velocityENU).toEqual({ e: 4, n: 3, u: 2 });
+  });
+
+  test("a descending vehicle has negative up", () => {
+    const s = parseTelemetry(
+      JSON.stringify({ latitude: 45, longitude: -75, vel_n_m_s: 0, vel_e_m_s: 0, vel_d_m_s: 3 }),
+      1,
+    )!;
+    expect(s.velocityENU!.u).toBe(-3);
+  });
+
+  test("treats a missing vertical component as level flight", () => {
+    const s = parseTelemetry(
+      JSON.stringify({ latitude: 45, longitude: -75, vel_n_m_s: 3, vel_e_m_s: 4 }),
+      1,
+    )!;
+    expect(s.velocityENU).toEqual({ e: 4, n: 3, u: 0 });
+  });
+
+  test("is null when the vehicle reports no horizontal velocity", () => {
+    const s = parseTelemetry(JSON.stringify({ latitude: 45, longitude: -75 }), 1)!;
+    expect(s.velocityENU).toBeNull();
+  });
+
+  test("a stationary vehicle reports zero, not null", () => {
+    // Zero is a measurement; null means "not reported". The world snapshot treats them
+    // the same, but the distinction matters for diagnosing a silent GPS.
+    const s = parseTelemetry(
+      JSON.stringify({ latitude: 45, longitude: -75, vel_n_m_s: 0, vel_e_m_s: 0, vel_d_m_s: 0 }),
+      1,
+    )!;
+    expect(s.velocityENU).toEqual({ e: 0, n: 0, u: 0 });
+  });
+});

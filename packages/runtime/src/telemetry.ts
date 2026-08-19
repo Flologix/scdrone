@@ -16,6 +16,8 @@ export type TelemetrySample = {
   /** Metres above mean sea level, or null. */
   altMslM: number | null;
   speedMps: number | null;
+  /** Velocity in m/s, East-North-Up. Null when the vehicle has not reported it. */
+  velocityENU: { e: number; n: number; u: number } | null;
   /** Degrees, normalised to [0, 360). */
   headingDeg: number | null;
   batteryPct: number | null;
@@ -65,12 +67,26 @@ export function parseTelemetry(raw: string, receivedAt: number): TelemetrySample
   const normalizedHeading =
     heading == null ? null : heading % 360 < 0 ? (heading % 360) + 360 : heading % 360;
 
+  // MAVLink GLOBAL_POSITION_INT reports NED — north, east, DOWN. The bridge publishes it
+  // in that frame to stay faithful to the protocol; converting to ENU is this boundary's
+  // job. Note the vertical axis flips: u = -down.
+  const vn = pick(o, "vel_n_m_s");
+  const ve = pick(o, "vel_e_m_s");
+  const vd = pick(o, "vel_d_m_s");
+  // `+ 0` collapses signed zero. Negating a reported `vel_d_m_s: 0` yields `-0`, which
+  // is not Object.is-equal to `0` and so fails strict comparisons while being invisible
+  // in output — the same trap `vec3()` guards against in @scdrone/commands. This path
+  // builds the object directly and so has to guard it here too.
+  const velocityENU =
+    vn != null && ve != null ? { e: ve + 0, n: vn + 0, u: (vd != null ? -vd : 0) + 0 } : null;
+
   return {
     lat,
     lng,
     altRelM: pick(o, "relative_alt_m", "altRelM"),
     altMslM: pick(o, "altitude", "altMslM"),
     speedMps: pick(o, "speed_m_s", "speedMps"),
+    velocityENU,
     headingDeg: normalizedHeading,
     // A percentage outside 0-100 is a sensor fault, not a reading. Null beats a
     // number the safety envelope would then act on.

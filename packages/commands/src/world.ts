@@ -7,6 +7,7 @@
 import type { VehicleClass } from "./formationGeometry.js";
 import type { LatLng, Meters, UnitId } from "./types.js";
 import type { PositionedUnit } from "./slots.js";
+import type { Vec3 } from "./vec3.js";
 
 /**
  * How a unit accepts orders.
@@ -30,6 +31,12 @@ export type Unit = {
   position: LatLng | null;
   /** Altitude above home in metres. */
   altRelM: Meters;
+  /**
+   * Velocity in metres per second, East-North-Up. Zero when the vehicle has not
+   * reported it — which reads as "stationary", the conservative assumption for
+   * conflict prediction since it never invents closure that is not there.
+   */
+  velocity: Vec3;
   batteryPct: number;
   armed: boolean;
   /** Epoch ms of the most recent telemetry. */

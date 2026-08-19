@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { DEFAULT_ENVELOPE, check, type Envelope } from "./envelope.js";
 import type { Order } from "./command.js";
 import type { Unit, WorldState } from "./world.js";
+import { ZERO } from "./vec3.js";
 
 const mkUnit = (id: string, lat: number, lng: number, batteryPct = 90): Unit => ({
   id,
@@ -10,6 +11,7 @@ const mkUnit = (id: string, lat: number, lng: number, batteryPct = 90): Unit => 
   tier: { tier: "waypoint" },
   position: { lat, lng },
   altRelM: 10,
+  velocity: ZERO,
   batteryPct,
   armed: true,
   lastTelemetryAt: 1_000,

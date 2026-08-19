@@ -4,6 +4,7 @@ import { DEFAULT_SPACING_M, VEHICLE_MIN_SPACING_M } from "./formationGeometry.js
 import { plan } from "./plan.js";
 import type { Command } from "./command.js";
 import type { Unit, WorldState } from "./world.js";
+import { ZERO } from "./vec3.js";
 
 const mkUnit = (id: string, lat: number | null, lng: number | null): Unit => ({
   id,
@@ -12,6 +13,7 @@ const mkUnit = (id: string, lat: number | null, lng: number | null): Unit => ({
   tier: { tier: "waypoint" },
   position: lat != null && lng != null ? { lat, lng } : null,
   altRelM: 10,
+  velocity: ZERO,
   batteryPct: 90,
   armed: true,
   lastTelemetryAt: 1_000,

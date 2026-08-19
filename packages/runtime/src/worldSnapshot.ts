@@ -28,6 +28,9 @@ export function buildWorldState(
       // the vehicle has already left.
       position: s ? { lat: s.lat, lng: s.lng } : null,
       altRelM: s?.altRelM ?? 0,
+      // Unreported velocity reads as stationary. That is conservative for conflict
+      // prediction: it never invents closure that is not there.
+      velocity: s?.velocityENU ?? { e: 0, n: 0, u: 0 },
       // Unknown battery reads as 0 so the reserve check errs toward asking a human,
       // never toward assuming a healthy pack.
       batteryPct: s?.batteryPct ?? 0,

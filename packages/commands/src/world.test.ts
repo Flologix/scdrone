@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { centroidOf, positionedUnits, unitsById, type Unit, type WorldState } from "./world.js";
+import { ZERO } from "./vec3.js";
 
 const mkUnit = (id: string, lat: number | null, lng: number | null): Unit => ({
   id,
@@ -8,6 +9,7 @@ const mkUnit = (id: string, lat: number | null, lng: number | null): Unit => ({
   tier: { tier: "waypoint" },
   position: lat != null && lng != null ? { lat, lng } : null,
   altRelM: 0,
+  velocity: ZERO,
   batteryPct: 100,
   armed: false,
   lastTelemetryAt: 1_000,
@@ -33,6 +35,11 @@ describe("unitsById", () => {
 
   test("returns an empty array for an empty request", () => {
     expect(unitsById(world([mkUnit("a", 45, -75)]), [])).toEqual([]);
+  });
+
+  test("carries velocity through lookup", () => {
+    const u = { ...mkUnit("a", 45, -75), velocity: { e: 3, n: 4, u: 0 } };
+    expect(unitsById(world([u]), ["a"])[0]!.velocity).toEqual({ e: 3, n: 4, u: 0 });
   });
 });
 

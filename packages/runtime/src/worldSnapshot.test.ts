@@ -9,7 +9,7 @@ const unit = (id: string, sysid: number): UnitRecord => ({
 });
 
 const sample = (lat: number, at: number): TelemetrySample => ({
-  lat, lng: -75, altRelM: 12, altMslM: null, speedMps: null,
+  lat, lng: -75, altRelM: 12, altMslM: null, speedMps: null, velocityENU: null,
   headingDeg: null, batteryPct: 77, armed: true, mode: "GUIDED",
   ekfOk: true, receivedAt: at,
 });
@@ -58,5 +58,28 @@ describe("buildWorldState", () => {
   test("preserves registry order", () => {
     const w = buildWorldState([unit("a", 1), unit("b", 2)], new TelemetryCache(), 1, 10_000);
     expect(w.units.map((u) => u.id)).toEqual(["a", "b"]);
+  });
+
+  test("carries reported velocity into the world", () => {
+    const cache = new TelemetryCache();
+    cache.put(1, { ...sample(45, 900), velocityENU: { e: 4, n: 3, u: 1 } });
+    const w = buildWorldState([unit("a", 1)], cache, 1_000, 10_000);
+    expect(w.units[0]!.velocity).toEqual({ e: 4, n: 3, u: 1 });
+  });
+
+  test("defaults velocity to zero when unreported", () => {
+    const cache = new TelemetryCache();
+    cache.put(1, { ...sample(45, 900), velocityENU: null });
+    const w = buildWorldState([unit("a", 1)], cache, 1_000, 10_000);
+    expect(w.units[0]!.velocity).toEqual({ e: 0, n: 0, u: 0 });
+  });
+
+  test("stale telemetry yields zero velocity, not the stale vector", () => {
+    // A unit we have lost contact with must not appear to still be moving — that would
+    // feed conflict prediction a trajectory the aircraft may have abandoned.
+    const cache = new TelemetryCache();
+    cache.put(1, { ...sample(45, 1_000), velocityENU: { e: 20, n: 0, u: 0 } });
+    const w = buildWorldState([unit("a", 1)], cache, 30_000, 10_000);
+    expect(w.units[0]!.velocity).toEqual({ e: 0, n: 0, u: 0 });
   });
 });
