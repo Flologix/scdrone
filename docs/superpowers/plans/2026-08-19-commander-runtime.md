@@ -81,14 +81,19 @@ No application code. This task exists because every later verification depends o
 
 - [ ] **Step 1: Create the virtualenv and install vLLM**
 
+**The system `python3` is 3.14, which vLLM has no wheels for.** Use `uv` (already installed)
+to build the venv on 3.12, which it does support:
+
 ```bash
 cd ~/Projects/scdrone
-python3 -m venv .venv-vllm
-.venv-vllm/bin/pip install --upgrade pip
-.venv-vllm/bin/pip install vllm
+printf '\n# vLLM lives in its own venv (system python is 3.14; vllm needs <=3.12)\n.venv-vllm/\n' >> .gitignore
+uv venv --python 3.12 .venv-vllm
+VIRTUAL_ENV=.venv-vllm uv pip install vllm
 ```
 
-This pulls several GB of CUDA and torch wheels and takes a while. Add `.venv-vllm/` to `.gitignore`.
+This pulls several GB of CUDA and torch wheels and takes a while. Note the machine had
+**34 GB free** when this plan was written, against roughly 15 GB of wheels plus ~5 GB of
+model weights — check `df -h /home` first if it has filled since.
 
 Verify:
 ```bash

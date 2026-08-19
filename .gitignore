@@ -4,3 +4,6 @@ dist/
 .env
 .env.local
 *.tsbuildinfo
+
+# vLLM lives in its own venv (system python is 3.14; vllm needs <=3.12)
+.venv-vllm/
