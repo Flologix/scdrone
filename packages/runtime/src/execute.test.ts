@@ -99,6 +99,56 @@ describe("executeOrder", () => {
     expect(pub.sent).toHaveLength(0);
   });
 
+  test("an approved order dispatches even though it still exceeds authority", async () => {
+    // Approval IS the granting of authority. Without this, approving an order whose
+    // reason still holds re-runs check(), gets exceeds-authority again, and writes a
+    // fresh `pending` row — the queue spawns a new entry every time it is approved and
+    // never drains.
+    const id = "u-1";
+    const w = world(id);
+    w.units[0]!.batteryPct = 5;
+    const pub = fakePublisher();
+    const pool = fakePool();
+    const r = await executeOrder(order(id), envelope, w, {
+      pool: pool as never, publisher: pub, units: [unit(id, 1)],
+      commandPrefix: "gcs/commands", approved: true,
+    });
+
+    expect(r.verdict.kind).toBe("exceeds-authority");
+    expect(r.dispatched).toBe(true);
+    expect(pub.sent).toHaveLength(1);
+  });
+
+  test("an approved order is not queued again", async () => {
+    const id = "u-1";
+    const w = world(id);
+    w.units[0]!.batteryPct = 5;
+    const pool = fakePool();
+    await executeOrder(order(id), envelope, w, {
+      pool: pool as never, publisher: fakePublisher(), units: [unit(id, 1)],
+      commandPrefix: "gcs/commands", approved: true,
+    });
+    // approval is the seventh bound parameter of the INSERT.
+    expect(pool.inserted[0]![6]).toBeNull();
+  });
+
+  test("approval does not override a hard limit", async () => {
+    // An operator may grant authority. They may not raise the ceiling.
+    const id = "u-1";
+    const pub = fakePublisher();
+    const bad: Order = {
+      ...order(id),
+      command: { verb: "goto", units: [id], at: { lat: -35.3630, lng: 149.1655 }, alt: 900 },
+    };
+    const r = await executeOrder(bad, envelope, world(id), {
+      pool: fakePool() as never, publisher: pub, units: [unit(id, 1)],
+      commandPrefix: "gcs/commands", approved: true,
+    });
+    expect(r.verdict.kind).toBe("violate");
+    expect(r.dispatched).toBe(false);
+    expect(pub.sent).toHaveLength(0);
+  });
+
   test("logs the issuer, so an agent order is distinguishable from a pilot order", async () => {
     const id = "u-1";
     const pool = fakePool();

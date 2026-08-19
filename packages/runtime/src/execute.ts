@@ -18,6 +18,18 @@ export type ExecuteDeps = {
   publisher: Publisher;
   units: readonly UnitRecord[];
   commandPrefix: string;
+  /**
+   * An operator has already approved this order, so `exceeds-authority` dispatches
+   * rather than queueing.
+   *
+   * Approval *is* the granting of authority — that is what the operator supplied by
+   * clicking approve. Without this the approval path re-runs check(), sees the same
+   * reason it was queued for, and writes another `pending` row: the queue spawns a new
+   * entry every time it is approved and never drains.
+   *
+   * It grants authority, never safety. A `violate` is a hard limit and stays refused.
+   */
+  approved?: boolean;
 };
 
 export type ExecuteResult = {
@@ -37,8 +49,13 @@ export async function executeOrder(
 ): Promise<ExecuteResult> {
   const verdict = check(order, envelope, world);
 
+  // `exceeds-authority` means legal but beyond what was delegated — precisely the gap an
+  // operator's approval fills. A `violate` is a hard limit and is never dispatched.
+  const mayDispatch =
+    verdict.kind === "pass" || (verdict.kind === "exceeds-authority" && deps.approved === true);
+
   let result: DispatchResult | null = null;
-  if (verdict.kind === "pass") {
+  if (mayDispatch) {
     result = await dispatch(order.command, verdict.targets, deps.units, deps.publisher, {
       commandPrefix: deps.commandPrefix,
     });
@@ -47,7 +64,9 @@ export async function executeOrder(
   const dispatched = (result?.published.length ?? 0) > 0;
   // Refusals are audited too: "why did it not do that" is as important a question as
   // "why did it do that", and the agent's correction loop depends on the record.
-  const orderId = await writeOrder(deps.pool, orderLogRow(order, verdict, dispatched));
+  const row = orderLogRow(order, verdict, dispatched);
+  // An order that has already been decided must not re-enter the queue it just left.
+  const orderId = await writeOrder(deps.pool, deps.approved ? { ...row, approval: null } : row);
 
   return {
     orderId,

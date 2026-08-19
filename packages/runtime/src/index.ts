@@ -21,4 +21,7 @@ export {
 export { connect, createPublisher, type MqttLike, type Publisher } from "./mqttClient.js";
 export { dispatch, type DispatchConfig, type DispatchResult } from "./dispatch.js";
 export { executeOrder, type ExecuteDeps, type ExecuteResult } from "./execute.js";
-export { orderLogRow, writeOrder, type OrderRow } from "./orders.js";
+export {
+  loadPendingOrder, loadPendingOrders, orderLogRow, setApproval, writeOrder,
+  type OrderRow, type PendingOrder,
+} from "./orders.js";

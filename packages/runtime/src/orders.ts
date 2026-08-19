@@ -17,6 +17,8 @@ export type OrderRow = {
   violations: Violation[];
   targets: UnitTarget[];
   dispatched: boolean;
+  /** Null unless the order needs an operator. The audit log is the approval queue. */
+  approval: "pending" | null;
 };
 
 export function orderLogRow(order: Order, verdict: Verdict, dispatched: boolean): OrderRow {
@@ -36,13 +38,16 @@ export function orderLogRow(order: Order, verdict: Verdict, dispatched: boolean)
     violations,
     targets,
     dispatched,
+    // An order beyond delegated authority is legal but unapproved, so it waits for an
+    // operator. A `violate` is not queued: a hard-limit breach is refused, never deferred.
+    approval: verdict.kind === "exceeds-authority" ? "pending" : null,
   };
 }
 
 export async function writeOrder(pool: Pool, row: OrderRow): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO orders (command, issued_by, verdict, violations, targets, dispatched)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    `INSERT INTO orders (command, issued_by, verdict, violations, targets, dispatched, approval)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
     [
       JSON.stringify(row.command),
       JSON.stringify(row.issuedBy),
@@ -50,7 +55,60 @@ export async function writeOrder(pool: Pool, row: OrderRow): Promise<string> {
       JSON.stringify(row.violations),
       JSON.stringify(row.targets),
       row.dispatched,
+      row.approval,
     ],
   );
   return rows[0]!.id;
+}
+
+export type PendingOrder = {
+  id: string;
+  command: Order["command"];
+  issuedBy: Issuer;
+  violations: Violation[];
+  issuedAt: string;
+};
+
+/** Decide a queued order. Only an exceeds-authority order is ever pending. */
+export async function setApproval(
+  pool: Pool,
+  orderId: string,
+  approval: "approved" | "refused",
+): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `UPDATE orders SET approval = $2 WHERE id = $1 AND approval = 'pending'`,
+    [orderId, approval],
+  );
+  // Zero rows means it was already decided, or never pending. The caller reports a
+  // conflict rather than silently approving something twice.
+  return (rowCount ?? 0) > 0;
+}
+
+type PendingDbRow = {
+  id: string; command: Order["command"]; issued_by: Issuer;
+  violations: Violation[]; issued_at: Date;
+};
+
+const toPending = (r: PendingDbRow): PendingOrder => ({
+  id: r.id, command: r.command, issuedBy: r.issued_by,
+  violations: r.violations, issuedAt: r.issued_at.toISOString(),
+});
+
+export async function loadPendingOrders(pool: Pool, limit = 20): Promise<PendingOrder[]> {
+  const { rows } = await pool.query<PendingDbRow>(
+    `SELECT id, command, issued_by, violations, issued_at FROM orders
+     WHERE approval = 'pending' ORDER BY issued_at DESC LIMIT $1`,
+    [limit],
+  );
+  return rows.map(toPending);
+}
+
+export async function loadPendingOrder(pool: Pool, orderId: string): Promise<PendingOrder | null> {
+  const { rows } = await pool.query<PendingDbRow>(
+    `SELECT id, command, issued_by, violations, issued_at FROM orders
+     WHERE id = $1 AND approval = 'pending'`,
+    [orderId],
+  );
+  const r = rows[0];
+  return r ? toPending(r) : null;
 }

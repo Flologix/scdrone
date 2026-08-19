@@ -54,3 +54,31 @@ describe("orderLogRow", () => {
     expect(row.command).toEqual(order.command);
   });
 });
+
+describe("approval queueing", () => {
+  const queued: Order = {
+    id: "o-1",
+    command: { verb: "halt", units: ["u-1"] },
+    issuedBy: { kind: "agent", agentId: "a-1" },
+    issuedAt: 1_000,
+  };
+
+  test("an exceeds-authority order enters the queue as pending", () => {
+    const v: Verdict = {
+      kind: "exceeds-authority",
+      reasons: [{ rule: "battery_reserve", message: "low" }],
+      targets: [],
+    };
+    expect(orderLogRow(queued, v, false).approval).toBe("pending");
+  });
+
+  test("a passing order is not queued", () => {
+    expect(orderLogRow(queued, { kind: "pass", targets: [] }, true).approval).toBeNull();
+  });
+
+  test("a violating order is not queued — it is refused, not deferred", () => {
+    // A hard-limit breach is not something an operator may wave through.
+    const v: Verdict = { kind: "violate", violations: [{ rule: "alt_ceiling", message: "too high" }] };
+    expect(orderLogRow(queued, v, false).approval).toBeNull();
+  });
+});
