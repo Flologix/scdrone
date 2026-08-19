@@ -1532,10 +1532,15 @@ function payloadFor(
     // Published as-is so the unit's own edge AI resolves it — no coordinates on the
     // wire. `units` is dropped deliberately: the topic already addresses this aircraft,
     // and forwarding the list would hand every airframe the internal ids of its peers.
-    // JSON.stringify omits keys whose value is undefined, so this removes the field.
+    //
+    // Destructure it away rather than assigning `undefined`. A spread with an
+    // undefined-valued key leaves that key present on the object — `JSON.stringify`
+    // would drop it on the wire, but anything inspecting the payload before
+    // serialisation still sees it.
+    const { units: _units, ...rest } = command;
     return {
       topic: commandTopic(config.commandPrefix, unit.sysid, "intent"),
-      payload: { ...command, units: undefined },
+      payload: rest,
     };
   }
 
