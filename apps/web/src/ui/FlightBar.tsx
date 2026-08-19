@@ -10,7 +10,18 @@ import { useState } from "react";
 
 export type FlightBarProps = {
   disabled: boolean;
+  /**
+   * Whether every selected unit is already flying.
+   *
+   * This changes what the altitude box means, and it has to. `takeoff` is a ground-to-air
+   * transition, not an altitude command — ArduPilot answers NAV_TAKEOFF with FAILED when
+   * the aircraft is already up, so an altitude typed here while flying used to do nothing
+   * at all and report success. Airborne, the same box commands a climb or descent.
+   */
+  airborne: boolean;
   onTakeoff: (altM: number) => void;
+  /** Hold station, change height. */
+  onSetAltitude: (altM: number) => void;
   onHalt: () => void;
   onLand: () => void;
 };
@@ -18,7 +29,7 @@ export type FlightBarProps = {
 /** Sensible default for a demo field: above the trees, well under the 120 m ceiling. */
 const DEFAULT_ALT_M = 30;
 
-export function FlightBar({ disabled, onTakeoff, onHalt, onLand }: FlightBarProps) {
+export function FlightBar({ disabled, airborne, onTakeoff, onSetAltitude, onHalt, onLand }: FlightBarProps) {
   const [alt, setAlt] = useState(DEFAULT_ALT_M);
 
   return (
@@ -32,10 +43,14 @@ export function FlightBar({ disabled, onTakeoff, onHalt, onLand }: FlightBarProp
       <button
         className="btn"
         disabled={disabled}
-        title="Arm and climb to the set altitude"
-        onClick={() => onTakeoff(alt)}
+        title={
+          airborne
+            ? "Hold position and change to the set altitude"
+            : "Arm and climb to the set altitude"
+        }
+        onClick={() => (airborne ? onSetAltitude(alt) : onTakeoff(alt))}
       >
-        Take off
+        {airborne ? "Go to alt" : "Take off"}
       </button>
 
       <label

@@ -112,3 +112,37 @@ export async function loadPendingOrder(pool: Pool, orderId: string): Promise<Pen
   const r = rows[0];
   return r ? toPending(r) : null;
 }
+
+export type LoggedOrder = {
+  id: string;
+  command: Order["command"];
+  issuedBy: Issuer;
+  verdict: Verdict["kind"];
+  violations: Violation[];
+  dispatched: boolean;
+  approval: string | null;
+  issuedAt: string;
+};
+
+/**
+ * The flight log: every order, in the order it happened, whoever issued it.
+ *
+ * This is the record that answers "why did it do that" — and just as often "why did it
+ * NOT do that", since refusals are logged too. Reads from `orders` directly rather than
+ * keeping a second history, so what the operator sees is what was actually recorded.
+ */
+export async function loadRecentOrders(pool: Pool, limit = 40): Promise<LoggedOrder[]> {
+  const { rows } = await pool.query<{
+    id: string; command: Order["command"]; issued_by: Issuer; verdict: Verdict["kind"];
+    violations: Violation[]; dispatched: boolean; approval: string | null; issued_at: Date;
+  }>(
+    `SELECT id, command, issued_by, verdict, violations, dispatched, approval, issued_at
+     FROM orders ORDER BY issued_at DESC LIMIT $1`,
+    [limit],
+  );
+  return rows.map((r) => ({
+    id: r.id, command: r.command, issuedBy: r.issued_by, verdict: r.verdict,
+    violations: r.violations, dispatched: r.dispatched, approval: r.approval,
+    issuedAt: r.issued_at.toISOString(),
+  }));
+}

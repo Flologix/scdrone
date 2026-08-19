@@ -22,6 +22,6 @@ export { connect, createPublisher, type MqttLike, type Publisher } from "./mqttC
 export { dispatch, type DispatchConfig, type DispatchResult } from "./dispatch.js";
 export { executeOrder, type ExecuteDeps, type ExecuteResult } from "./execute.js";
 export {
-  loadPendingOrder, loadPendingOrders, orderLogRow, setApproval, writeOrder,
-  type OrderRow, type PendingOrder,
+  loadPendingOrder, loadPendingOrders, loadRecentOrders, orderLogRow, setApproval, writeOrder,
+  type LoggedOrder, type OrderRow, type PendingOrder,
 } from "./orders.js";

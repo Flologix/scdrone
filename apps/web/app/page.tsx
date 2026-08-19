@@ -17,6 +17,7 @@ import { FormationBar } from "@/src/ui/FormationBar";
 import { FlightBar } from "@/src/ui/FlightBar";
 import { AgentRail } from "@/src/ui/AgentRail";
 import { Profile3D } from "@/src/ui/Profile3D";
+import { FlightLog, useFlightLog } from "@/src/ui/FlightLog";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
 import { decide, delegateAgent, releaseAgent, useAgents } from "@/src/world/useAgents";
 
@@ -31,6 +32,7 @@ export default function Home() {
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
   const { agents, ownership, pending: pendingApprovals } = useAgents();
+  const flightLog = useFlightLog();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
@@ -50,6 +52,15 @@ export default function Home() {
   }, []);
 
   const ghosts = useGhosts(store, selected, idBySysid, pending);
+
+  // A unit above this is flying, so the altitude box commands a climb rather than a
+  // takeoff. Well clear of the ground noise a landed aircraft reports.
+  const airborneSelection = useMemo(
+    () =>
+      selected.size > 0 &&
+      roster.filter((r) => selected.has(r.sysid)).every((r) => (r.altRelM ?? 0) > 2),
+    [roster, selected],
+  );
   const selectedSysids = useMemo(() => [...selected], [selected]);
 
   // Any Command: the builders throw on an unmapped sysid or empty selection, so the
@@ -104,6 +115,28 @@ export default function Home() {
     (altM: number) => void send(() => buildTakeoff(selectedSysids, idBySysid, altM)),
     [selectedSysids, idBySysid, send],
   );
+  // Already flying? Then the altitude box means "climb or descend", which is a goto that
+  // holds station: plan() translates the group by centroid→target, so a target at the
+  // current centroid moves nobody sideways and only the altitude changes.
+  const onSetAltitude = useCallback(
+    (altM: number) => {
+      const now = Date.now();
+      const fixes = selectedSysids
+        .map((s) => store.renderPosition(s, now))
+        .filter((p): p is { lat: number; lng: number } => p != null);
+      if (fixes.length === 0) {
+        setLastVerdict({ verdict: "error", detail: "no position for the selected units" });
+        return;
+      }
+      const at = {
+        lat: fixes.reduce((a, p) => a + p.lat, 0) / fixes.length,
+        lng: fixes.reduce((a, p) => a + p.lng, 0) / fixes.length,
+      };
+      void send(() => ({ ...buildGoto(selectedSysids, idBySysid, at), alt: altM }));
+    },
+    [selectedSysids, idBySysid, store, send],
+  );
+
   const onHalt = useCallback(
     () => void send(() => buildHalt(selectedSysids, idBySysid)),
     [selectedSysids, idBySysid, send],
@@ -179,10 +212,13 @@ export default function Home() {
       <div style={{ position: "absolute", top: 46, right: 12, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end" }}>
         <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
         <Profile3D store={store} selected={selected} ownership={ownership} idBySysid={idBySysid} />
+        <FlightLog orders={flightLog} />
       </div>
       <FlightBar
         disabled={selected.size === 0}
+        airborne={airborneSelection}
         onTakeoff={onTakeoff}
+        onSetAltitude={onSetAltitude}
         onHalt={onHalt}
         onLand={onLand}
       />

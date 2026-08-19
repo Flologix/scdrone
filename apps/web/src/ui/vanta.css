@@ -1,6 +1,12 @@
 /* VANTA — near-monochrome, engineering-grade. Every element carries information or
    gets cut. Colour is a signal, never decoration: the chrome spends none, so the unit
    state ramp on the canvas is the only colour on screen and reads at a glance. */
+
+/* Border-box everywhere. Without it a `width: 100%` control adds its own padding and
+   border on top of the full width and overflows its panel — which is exactly what the
+   agent objective field did, spilling past the rail's edge. */
+*, *::before, *::after { box-sizing: border-box; }
+
 :root {
   --ink-0: #0A0A0B; --ink-1: #131417; --ink-2: #1B1D21;
   --line: #26292B; --line-strong: #3A3E43;
