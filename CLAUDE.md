@@ -28,9 +28,9 @@ scdrone is a clean-room rebuild of `~/Projects/FLAI_GCS_Version`. That project s
 | 2 — bridge + dispatch | ✅ a `curl` flies a SITL drone end to end |
 | 3 — kinematic model | ✅ 3D position + velocity, CPA prediction, `stack` formation |
 | 4 — map + renderer | ✅ RTS map: marquee select, control groups, right-click move, ghost preview, VANTA chrome |
-| 5 — commander runtime | 📝 **plan written, not executed** — `2026-08-19-commander-runtime.md`, start at Task 1 |
+| 5 — commander runtime | ✅ delegation, event-driven wake, approval queue, ownership halos |
 
-Work happens on branch `feat/commands-package`. 355 tests.
+Work happens on branch `feat/commands-package`. 491 tests.
 
 ## Development
 
@@ -67,8 +67,9 @@ packages/
   commands/   pure core — zero runtime dependencies, no I/O, no clock
   runtime/    I/O layer — MQTT, Postgres, telemetry cache, dispatch
   bridge/     MAVLink ↔ MQTT, ported near-verbatim from FLAI
+  commander/  agent runtime — the only new process; owns no execution path of its own
 apps/
-  web/        Next.js — API routes and (Plan 4) the map
+  web/        Next.js — API routes and the map
 ```
 
 ### One command vocabulary
@@ -84,6 +85,43 @@ Three rules govern the type:
 ### Pure / impure split
 
 `plan(command, world) → UnitTarget[]` is pure and lives in `commands`. `dispatch(targets)` does I/O and lives in `runtime`. That split is why the browser can draw a ghost preview with the *identical* function the server uses to dispatch.
+
+### One executor, two callers
+
+`executeOrder()` in `packages/runtime` is the only path from a command to an aircraft. The
+web API route calls it for pilot gestures; the commander calls it for agent tool calls. It
+is a function rather than a convention because a second caller would otherwise
+re-implement `check → dispatch → log` in good faith, and the divergence would be invisible
+— both paths would work, and they would slowly stop agreeing about what is safe.
+
+**Agents may not bypass it, and neither may anything added later.**
+
+### Running the commander
+
+```bash
+set -a; . ./apps/web/.env.local; set +a
+./node_modules/.bin/tsx packages/commander/src/index.ts   # tsx, not node: .js imports resolve to .ts
+./scripts/vllm-up.sh                                      # serves the agent model on :8009
+node scripts/commander-smoke.mjs                          # six-stage acceptance
+```
+
+**Restart the commander after any change to `packages/runtime` or `packages/commands`.**
+`tsx` does not hot-reload, and a stale commander will happily run code that no longer
+exists — an hour was lost to exactly that.
+
+### What the agent can and cannot do
+
+Measured against Qwen2.5-7B-AWQ, and load-bearing for anyone extending this:
+
+- It **cannot** compute destination coordinates. Asked for 80 m north it emitted 10 m, and
+  got the hemisphere sign wrong half the time. Hence the `move` verb — bearing and distance
+  are lifted straight from the objective and `plan()` does the geodesy. **Do not add a verb
+  that asks a model for a latitude.**
+- It **does not** reliably recognise that it has already met a position-relative objective,
+  even shown its own prior identical order and told to issue exactly one. The repeat
+  breaker in `agents.ts` is what stops the aircraft; without it one ran 493 m downrange.
+- Objectives should name a **fixed** reference, not "where you are now" — the latter is
+  satisfied by no position at all.
 
 ### Map interaction
 
