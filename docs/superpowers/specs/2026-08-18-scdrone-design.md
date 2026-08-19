@@ -50,7 +50,7 @@ Four localhost processes, all packageable under the existing Electron `ServiceMa
           └───────────────────────────┘
                      │
               ┌──────┴──────┐   ┌─────────────┐
-              │  Postgres   │   │ llama.cpp   │
+              │  Postgres   │   │    vLLM     │
               └─────────────┘   └─────────────┘
 ```
 
@@ -161,6 +161,12 @@ dispatch wire format is unchanged.
   interaction that makes the app feel like an RTS rather than a GCS, and it exists only because
   geometry is deterministic and separated from I/O.
 
+**One executor, two callers (Plan 5 amendment).** Through Plan 4 the `check → dispatch → log`
+sequence lived inline in the web API route. Plan 5 extracts it to `executeOrder()` in
+`packages/runtime`, called by both that route and the commander process. A commander that
+re-implemented the sequence would be precisely the second pipeline this section exists to prevent —
+the constraint holds because there is one function, not because there is one convention.
+
 ### 3.5 Capability tiers
 
 ```ts
@@ -223,6 +229,12 @@ agent — one place to reason about what any agent may do.
 immediately, with no negotiation. This single rule eliminates the entire class of
 operator-versus-agent contention bugs.
 
+**Preemption is per-unit (Plan 5 amendment).** A pilot order on `u-2` releases `u-2` alone; the
+agent keeps its remaining units and receives the `revoked` event (§4.2) — which is why that event
+exists. It may continue short-handed or declare the objective unachievable and release the rest.
+Ending a working three-unit task because the pilot borrowed one aircraft is heavier than the
+situation warrants.
+
 ### 4.2 Event-driven wake
 
 Agents run only when something happens to their units. Between events they cost zero tokens.
@@ -238,6 +250,14 @@ Agents run only when something happens to their units. Between events they cost 
 
 An agent that wakes, determines nothing has changed, and sleeps is the common case and must be
 cheap.
+
+**The cheap path is code, not a model turn (Plan 5 amendment).** `shouldWake(agent, event, world)`
+is a pure function in `packages/commands` that gates every event before it reaches the model. It
+drops only what is definitionally immaterial: events about units the agent does not own, and repeats
+that are not state transitions — 61%→60% battery is not a reserve crossing, and an already-arrived
+unit with no new order does not re-fire `arrived`. Anything ambiguous wakes the agent; the guard
+never exercises judgment that belongs to the model. Measured against a warm local 9B, a suppressed
+event costs ~0 ms and zero tokens where a turn costs ~5 s.
 
 ### 4.3 Policy envelope
 
@@ -264,6 +284,14 @@ outcomes:
 
 Pilot orders bypass the approval queue but still hit hard safety limits.
 
+**Approval re-plans (Plan 5 amendment).** A queued order stores its `Command` — symbols — never its
+computed targets. The world moves while an entry waits, so approval re-runs `plan()` and `check()`
+against current world: a fresh hard-limit violation is refused with its reason, otherwise it
+dispatches. Approving means "yes, do this thing," not "yes, fly to these ninety-second-old
+coordinates." The queue needs no table of its own — `orders` already records command, issuer and
+verdict, so it carries one `approval` column (`pending | approved | refused`). The audit log is the
+queue.
+
 Ported seeds: `swarmSafety.ts` plus the `FLAI_ALT_CEILING_M`, `FLAI_MIN_SAFE_SPACING_M`, and
 `FLAI_BATTERY_RESERVE_PCT` env reads, consolidated into one typed object.
 
@@ -286,8 +314,15 @@ units.
 ### 4.6 Model provider abstraction
 
 The LLM client speaks only OpenAI-compatible chat-completions with tools — a surface llama.cpp,
-Anthropic, and OpenAI all implement. One interface, one implementation (llama.cpp) in v1; cloud
-providers become a config change rather than a refactor.
+Anthropic, and OpenAI all implement. One interface, one implementation in v1 — the engine is named
+in the amendment below; cloud providers become a config change rather than a refactor.
+
+**Engine (Plan 5 amendment).** v1 serves that interface with **vLLM**, chosen for its paged KV cache
+and for keeping inference local. The client is a single `OpenAiCompatibleClient` reading base URL and
+model from config, so vLLM, llama.cpp, ollama and cloud gateways are a config change rather than a
+code change — exactly as this section intends. On a 12 GB card the practical fit is a 7B AWQ build
+rather than the GGUF weights used elsewhere on the machine. A scripted provider replaying recorded
+transcripts covers agent-loop tests without a GPU.
 
 ---
 
