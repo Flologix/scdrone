@@ -31,7 +31,7 @@ export default function Home() {
   const { selected, setSelected, marquee, onProject } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
-  const { agents, ownership, pending: pendingApprovals } = useAgents();
+  const { agents, ownership, pending: pendingApprovals, model } = useAgents();
   const flightLog = useFlightLog();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
@@ -202,6 +202,7 @@ export default function Home() {
         <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
         <AgentRail
           agents={agents}
+          model={model}
           selectedCount={selected.size}
           onDelegate={onDelegate}
           onRelease={onRelease}

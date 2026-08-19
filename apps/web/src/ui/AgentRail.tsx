@@ -13,6 +13,9 @@ import type { AgentSummary } from "../world/useAgents";
 
 export type AgentRailProps = {
   agents: readonly AgentSummary[];
+  /** The model behind every agent. Shown because "what is flying my aircraft" should
+   *  not require reading a config file. */
+  model: string | null;
   /** How many units the operator has selected — what would be delegated. */
   selectedCount: number;
   onDelegate: (objective: string) => void;
@@ -26,7 +29,7 @@ const stateColor = (s: string) =>
   : s === "ended" ? "var(--dim)"
   : "var(--signal)";
 
-export function AgentRail({ agents, selectedCount, onDelegate, onRelease }: AgentRailProps) {
+export function AgentRail({ agents, model, selectedCount, onDelegate, onRelease }: AgentRailProps) {
   const [objective, setObjective] = useState("");
   const live = agents.filter((a) => a.state !== "ended");
   const canDelegate = selectedCount > 0 && objective.trim().length > 0;
@@ -39,8 +42,17 @@ export function AgentRail({ agents, selectedCount, onDelegate, onRelease }: Agen
 
   return (
     <div className="panel" style={{ position: "static", width: 232 }}>
-      <div className="label" style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
-        Agents · {live.length}
+      <div
+        className="label"
+        style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", gap: 8 }}
+      >
+        <span>Agents · {live.length}</span>
+        <span
+          style={{ color: "var(--dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 130 }}
+          title={model ?? "commander unreachable"}
+        >
+          {model ? model.split("/").pop() : "no model"}
+        </span>
       </div>
 
       <div style={{ padding: "10px", borderBottom: "1px solid var(--line)" }}>

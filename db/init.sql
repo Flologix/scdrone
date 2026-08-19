@@ -78,8 +78,5 @@ CREATE INDEX agent_turns_agent_idx ON agent_turns (agent_id, created_at DESC);
 
 -- Four SITL copters. `scripts/sitl-up.sh 4` starts one simulator per sysid; running
 -- fewer simply leaves the extra rows without telemetry, which the world snapshot handles.
-INSERT INTO units (name, vehicle_class, tier, sysid) VALUES
-  ('SITL-1', 'multicopter', 'waypoint', 1),
-  ('SITL-2', 'multicopter', 'waypoint', 2),
-  ('SITL-3', 'multicopter', 'waypoint', 3),
-  ('SITL-4', 'multicopter', 'waypoint', 4);
+INSERT INTO units (name, vehicle_class, tier, sysid)
+SELECT 'SITL-' || i, 'multicopter', 'waypoint', i FROM generate_series(1, 8) AS i;

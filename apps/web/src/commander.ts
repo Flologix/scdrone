@@ -27,6 +27,8 @@ export async function preempt(units: readonly string[]): Promise<void> {
 }
 
 export type AgentsResponse = {
+  /** The model behind every agent, so the UI can show what is flying the aircraft. */
+  model?: string;
   agents: Array<{
     id: string; units: string[]; objective: string; state: string; notes: string[];
     history?: Array<{ at: string; woken_by: string; orders: string[]; state: string; notes: string }>;

@@ -41,18 +41,28 @@ export function useFlightLog() {
   return orders;
 }
 
-/** What actually became of the order, in the operator's terms rather than the schema's. */
+/**
+ * What became of the order, in the operator's terms.
+ *
+ * Says SENT, never "flown". `dispatched` means the command was published to the vehicle's
+ * topic — not that the vehicle accepted it. The two genuinely differ: ArduPilot rejects
+ * NAV_TAKEOFF outright when it is already airborne, so an order can be approved, sent,
+ * and binned by the autopilot while this log calls it a success. Confirmation would need
+ * the bridge to publish COMMAND_ACK back onto the telemetry path; until it does, this
+ * column is honest about being the last thing WE know rather than the last thing that
+ * happened.
+ */
 function outcome(o: LoggedOrder): { text: string; color: string } {
   if (o.verdict === "violate") return { text: "refused", color: "var(--crit)" };
   if (o.verdict === "exceeds-authority") {
     if (o.approval === "pending") return { text: "awaiting approval", color: "var(--signal)" };
     if (o.approval === "refused") return { text: "refused by operator", color: "var(--crit)" };
     return o.dispatched
-      ? { text: "approved · flown", color: "var(--ok)" }
+      ? { text: "approved · sent", color: "var(--ok)" }
       : { text: "needed approval", color: "var(--signal)" };
   }
   return o.dispatched
-    ? { text: "flown", color: "var(--ok)" }
+    ? { text: "sent", color: "var(--ok)" }
     : { text: "passed · not sent", color: "var(--crit)" };
 }
 
@@ -124,6 +134,15 @@ export function FlightLog({ orders }: FlightLogProps) {
               );
             })
           )}
+          <div
+            style={{
+              padding: "7px 10px", fontFamily: "var(--mono)", fontSize: 9.5,
+              color: "var(--dim)", lineHeight: 1.5,
+            }}
+          >
+            Sent means published to the vehicle. The autopilot can still refuse it — check
+            the aircraft, not this column.
+          </div>
         </div>
       ) : null}
     </div>

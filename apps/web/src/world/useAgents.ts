@@ -30,6 +30,7 @@ export function useAgents() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [ownership, setOwnership] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [model, setModel] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -42,6 +43,7 @@ export function useAgents() {
         if (!live) return;
         setAgents(a.agents ?? []);
         setOwnership(a.ownership ?? {});
+        setModel(a.model ?? null);
         setPending(p.pending ?? []);
       } catch {
         // A commander that is down leaves the panels empty rather than throwing into the
@@ -53,7 +55,7 @@ export function useAgents() {
     return () => { live = false; clearInterval(t); };
   }, []);
 
-  return { agents, ownership, pending };
+  return { agents, ownership, pending, model };
 }
 
 export async function decide(orderId: string, decision: "approve" | "refuse"): Promise<void> {

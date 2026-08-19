@@ -113,6 +113,10 @@ async function main(): Promise<void> {
           units: w.units.length,
           reporting: w.units.filter((u) => u.position != null).length,
           agents: registry.list().filter((a) => a.state !== "ended").length,
+          // Which model is flying the aircraft is not a detail an operator should have
+          // to find in a config file.
+          model: config.llm.model,
+          llm: config.llm.baseUrl,
         },
       };
     },
@@ -120,6 +124,7 @@ async function main(): Promise<void> {
     "GET /agents": async () => ({
       status: 200,
       body: {
+        model: config.llm.model,
         agents: registry.list().map((a) => ({
           id: a.id, units: a.units, objective: a.objective, state: a.state, notes: a.notes,
           // The agent's own account of what it has done, newest last. Cheap to include
