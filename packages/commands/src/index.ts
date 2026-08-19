@@ -61,6 +61,16 @@ export {
 
 export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
+export {
+  claim, emptyOwnership, ownerOf, release, releaseAgent, unitsOwnedBy,
+  type ClaimResult, type Ownership,
+} from "./ownership.js";
+
+export {
+  eventKey, shouldWake,
+  type AgentEvent, type AgentSnapshot, type AgentState,
+} from "./wake.js";
+
 export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
 
 export { parseTelemetry, type TelemetrySample } from "./telemetry.js";
