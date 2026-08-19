@@ -1,1 +1,21 @@
-export const RUNTIME_VERSION = "0.0.0";
+// The public surface of @scdrone/runtime — everything that touches the world.
+//
+// The split from @scdrone/commands is the point: that package is pure and has zero
+// dependencies; this one owns MQTT, Postgres, and the clock.
+
+export { readConfig, type Config } from "./config.js";
+export { getPool, closePool } from "./db.js";
+export { parseTelemetry, type TelemetrySample } from "./telemetry.js";
+export { TelemetryCache } from "./telemetryCache.js";
+export { buildWorldState, DEFAULT_STALE_MS } from "./worldSnapshot.js";
+export {
+  commandTopic,
+  loadUnits,
+  rowToUnitRecord,
+  telemetryTopic,
+  type UnitRecord,
+  type UnitRow,
+} from "./registry.js";
+export { connect, createPublisher, type MqttLike, type Publisher } from "./mqttClient.js";
+export { dispatch, type DispatchConfig, type DispatchResult } from "./dispatch.js";
+export { orderLogRow, writeOrder, type OrderRow } from "./orders.js";
