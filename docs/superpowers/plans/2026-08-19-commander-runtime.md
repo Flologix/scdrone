@@ -185,7 +185,22 @@ process.exit(m?.tool_calls?.length ? 0 : 1);
 EOF
 node /tmp/vllm-probe.mjs; echo "exit=$?"
 ```
-Expected: `exit=0` and a `goto` call whose `lat` is near `-35.3623` (100 m north). **If `tool_calls` is null but `content` describes the call in prose, the tool-call parser is wrong** — try `--tool-call-parser llama3_json` or the parser matching your model family, and report what worked.
+Expected: `exit=0` and a `goto` call. **If `tool_calls` is null but `content` contains a
+`<tool_call>` block, read the JSON inside it before blaming the parser.** Two different
+failures look identical here:
+
+- *Parser wrong* — the JSON inside the tags is valid and the tags are simply not being
+  extracted. Try `--tool-call-parser llama3_json`, or the parser matching your model family.
+- *Model wrong* — the JSON is invalid, so the parser correctly declines it and falls back
+  to prose. Observed with Qwen2.5-7B-AWQ, which emitted `"lat": -35.36326 + 0.001` — an
+  arithmetic expression rather than a number. Giving the model concrete figures to use
+  instead of values to derive fixes it.
+
+**Known limitation of the 7B, measured during Task 1:** asked to move 100 m *north* from
+latitude −35.36326 it produced −35.36416, which is 100 m *south*. In the southern
+hemisphere north means latitude increases toward zero, and the model gets the sign wrong.
+Tool calling works; the spatial reasoning is weak. Task 8's system prompt and Task 15's
+acceptance criteria both have to account for that — see the note in Task 8 Step 1.
 
 - [ ] **Step 5: Record the configuration**
 

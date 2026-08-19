@@ -20,6 +20,12 @@ PORT=${SCDRONE_LLM_PORT:-8009}
 # cache instead rather than chown-ing a system path out from under whatever created it.
 export HF_HOME=${HF_HOME:-$HOME/.cache/scdrone-hf}
 
+# flashinfer's sampler JIT-compiles a CUDA kernel at first use and needs nvcc, which is
+# not installed here (the driver is, the toolkit is not). The PyTorch sampler needs no
+# compiler and is not the bottleneck for our request shape — a few hundred tokens of
+# tool-call JSON per turn.
+export VLLM_USE_FLASHINFER_SAMPLER=${VLLM_USE_FLASHINFER_SAMPLER:-0}
+
 exec .venv-vllm/bin/vllm serve "$MODEL" \
   --port "$PORT" \
   --quantization awq \
