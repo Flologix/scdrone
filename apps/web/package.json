@@ -11,6 +11,8 @@
   "dependencies": {
     "@scdrone/commands": "*",
     "@scdrone/runtime": "*",
+    "maplibre-gl": "^5.0.0",
+    "mqtt": "^5.10.1",
     "next": "^15.1.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
