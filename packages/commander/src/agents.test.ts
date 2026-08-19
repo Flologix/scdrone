@@ -264,10 +264,31 @@ describe("loop breaking", () => {
     if (!a.ok) return;
     const agent = r.list().find((x) => x.id === a.agentId)!;
     expect(agent.state).toBe("error");
-    expect(agent.notes.join(" ")).toMatch(/same order twice/i);
+    expect(agent.notes.join(" ")).toMatch(/same order/i);
     // Three turns at most: the delegation, the first arrival, and the second arrival
     // whose identical order reveals the loop. It must not reach the fourth.
     expect(runTurn.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  test("stops an agent repeating one order across DIFFERENT events", async () => {
+    // Measured with four aircraft. Each unit arrives separately, so the wake events are
+    // `arrived:u-1`, `arrived:u-2`, `arrived:u-3` … — all different keys. The same-event
+    // rule never matches, and the fleet ran ~400 m downrange on five identical orders.
+    // A run of identical orders is a loop whatever woke it.
+    const runTurn = repeatTurn("move");
+    const r = new AgentRegistry(deps({ runTurn }));
+    const a = await r.delegate(["u-1", "u-2", "u-3", "u-4"], "move the group 120 m north");
+    await r.drain();
+
+    for (const unit of ["u-1", "u-2", "u-3", "u-4"]) {
+      await r.handleEvents([{ kind: "arrived", units: [unit] }]);
+      await r.drain();
+    }
+
+    if (!a.ok) return;
+    const agent = r.list().find((x) => x.id === a.agentId)!;
+    expect(agent.state).toBe("error");
+    expect(agent.notes.join(" ")).toMatch(/same order/i);
   });
 
   test("a different order after the first does not trip the breaker", async () => {

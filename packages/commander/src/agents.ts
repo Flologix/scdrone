@@ -22,6 +22,8 @@ export type LiveAgent = {
   notes: string[];
   /** What the previous turn was woken by and what it ordered, for the repeat breaker. */
   lastTurn: { eventKey: string; orderKeys: string[] } | null;
+  /** How many turns in a row have issued exactly this order. */
+  repeatRun: number;
   /** Recent turns, oldest first. Given back to the agent so it can tell progress from
    *  repetition, and persisted so the same record survives a restart. */
   history: TurnRecord[];
@@ -33,6 +35,11 @@ export type RegistryDeps = {
   world: () => Promise<WorldState>;
   runTurn: (agent: AgentRecord, event: AgentEvent, history: readonly TurnRecord[]) => Promise<TurnResult>;
 };
+
+/** Identical orders in a row before an agent is treated as looping. Two is the fleet case
+ *  — four aircraft arriving separately give four different wake events for what is really
+ *  one repeated decision. */
+const REPEAT_RUN_LIMIT = 2;
 
 export type DelegateResult =
   | { ok: true; agentId: string }
@@ -87,7 +94,7 @@ export class AgentRegistry {
 
     this.#agents.set(agentId, {
       id: agentId, units: [...units], objective, state: "active", handled: new Set(),
-      notes: [], lastTurn: null, history: [],
+      notes: [], lastTurn: null, repeatRun: 0, history: [],
     });
     this.#enqueue(agentId, { kind: "delegated" });
     return { ok: true, agentId };
@@ -177,7 +184,7 @@ export class AgentRegistry {
 
       this.#agents.set(row.id, {
         id: row.id, units: [...row.unitIds], objective: row.objective,
-        state: row.state, handled: new Set(), notes: [], lastTurn: null, history,
+        state: row.state, handled: new Set(), notes: [], lastTurn: null, repeatRun: 0, history,
       });
     }
     // Deliberately no wake. §4.5 says agents resume from live telemetry, which means
@@ -239,17 +246,32 @@ export class AgentRegistry {
     // warnings with two `halt`s is correct behaviour, not a loop.
     const key = eventKey(event);
     const last = agent.lastTurn;
-    const repeated =
+
+    const sameOrderAsLast =
       last != null &&
-      last.eventKey === key &&
       result.orderKeys.length > 0 &&
       result.orderKeys.length === last.orderKeys.length &&
       result.orderKeys.every((k, i) => k === last.orderKeys[i]);
 
+    // Track how many turns in a row produced this exact order, whatever woke them.
+    agent.repeatRun = sameOrderAsLast ? agent.repeatRun + 1 : 0;
+
+    // Two ways to be looping, and a fleet only trips the second.
+    //
+    //  · Same event answered with the same order twice — the single-unit runaway.
+    //  · The same order issued REPEAT_RUN_LIMIT turns running, regardless of event. With
+    //    four aircraft every arrival is its own event key (`arrived:u-1`, `arrived:u-2`,
+    //    …), so the first rule never matches and the whole fleet ran ~400 m downrange on
+    //    five identical orders before a human stopped it.
+    //
+    // A patrol alternating between two waypoints never produces a run, so it is unaffected.
+    const repeated =
+      (sameOrderAsLast && last!.eventKey === key) || agent.repeatRun >= REPEAT_RUN_LIMIT;
+
     if (repeated) {
       agent.state = "error";
       agent.notes = [
-        `answered ${key} with the same order twice running (${result.orderKeys.join(", ")}) — the`,
+        `issued the same order ${agent.repeatRun + 1} turns running (${result.orderKeys.join(", ")}) — the`,
         "objective may be relative to the units' own position, which no position satisfies.",
         "Stopped so it cannot keep flying. Release it, or re-delegate with a fixed objective.",
       ];
