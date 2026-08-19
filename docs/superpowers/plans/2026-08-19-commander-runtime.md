@@ -3839,6 +3839,28 @@ await until("landing", 120_000, async () => ((await unitNamed("SITL-1")).alt_rel
 console.log("✓ PASS — delegate → wake → model → executeOrder → MAVLink → aircraft, and the pilot can take it back");
 ```
 
+**Measured before writing this test — read it before setting the pass criteria.**
+
+Given a position-relative objective, Qwen2.5-7B-AWQ re-issues the same order on every
+arrival and never concludes it is finished. It does this **even when shown its own prior
+identical order in the prompt**, and **even when told "issue exactly one move order in
+total; after that you must issue no further orders."** Measured three times. The repeat
+breaker in Task 10 is what stops it, at three orders rather than an unbounded run.
+
+So this test must **not** assert that the agent reaches `satisfied`. That would be testing
+the model's judgment, which is not what this plan builds. Assert instead what the
+architecture actually guarantees:
+
+- the agent issues a *correct* order — right verb, right bearing, right distance,
+- the aircraft *moves* under agent control with no human input,
+- the order log records it as agent-issued,
+- the system *stops* it rather than letting it run to the geofence,
+- and the pilot can take the unit back at any moment.
+
+An agent that reaches `satisfied` is a nice outcome, not a pass criterion. Revisit if a
+larger model changes the picture — the engine is a config change by design, and the swap
+was verified live against ollama with zero code changes.
+
 - [ ] **Step 2: Run it**
 
 ```bash
