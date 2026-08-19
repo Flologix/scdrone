@@ -5,7 +5,9 @@
 
 export { readConfig, type Config } from "./config.js";
 export { getPool, closePool } from "./db.js";
-export { parseTelemetry, type TelemetrySample } from "./telemetry.js";
+// Moved to @scdrone/commands: it is pure, and the browser needs it without dragging
+// pg along. Re-exported here so server-side callers keep one import site.
+export { parseTelemetry, type TelemetrySample } from "@scdrone/commands";
 export { TelemetryCache } from "./telemetryCache.js";
 export { buildWorldState, DEFAULT_STALE_MS } from "./worldSnapshot.js";
 export {

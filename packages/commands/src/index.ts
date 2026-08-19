@@ -63,6 +63,8 @@ export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
 export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
 
+export { parseTelemetry, type TelemetrySample } from "./telemetry.js";
+
 export {
   add, cross, dot, norm, scale, sub, vec3, ZERO,
   type Vec3,

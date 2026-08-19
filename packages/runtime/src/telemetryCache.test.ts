@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { TelemetryCache } from "./telemetryCache.js";
-import type { TelemetrySample } from "./telemetry.js";
+import type { TelemetrySample } from "@scdrone/commands";
 
 const sample = (lat: number, at: number): TelemetrySample => ({
   lat, lng: -75, altRelM: 10, altMslM: null, speedMps: null, velocityENU: null,

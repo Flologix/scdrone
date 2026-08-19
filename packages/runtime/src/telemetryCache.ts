@@ -4,7 +4,7 @@
 // constructs one. No hidden global state, and no clock — callers pass `nowMs`, which
 // keeps every staleness decision reproducible.
 
-import type { TelemetrySample } from "./telemetry.js";
+import type { TelemetrySample } from "@scdrone/commands";
 
 export class TelemetryCache {
   readonly #samples = new Map<number, TelemetrySample>();

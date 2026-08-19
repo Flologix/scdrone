@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { TelemetryCache } from "./telemetryCache.js";
 import { buildWorldState } from "./worldSnapshot.js";
-import type { TelemetrySample } from "./telemetry.js";
+import type { TelemetrySample } from "@scdrone/commands";
 import type { UnitRecord } from "./registry.js";
 
 const unit = (id: string, sysid: number): UnitRecord => ({
