@@ -1,0 +1,115 @@
+// Drawing primitives for the unit layer. Pure functions over a 2D context.
+//
+// Colour is a signal here, never decoration — the VANTA rule, and a functional
+// constraint: the chrome stays monochrome so these states are the only colour on
+// screen and read at a glance.
+
+/** VANTA tokens, plus a per-state ramp for units. */
+export const UNIT_COLORS = {
+  /** Armed, healthy, reporting. */
+  nominal: "#4E9B6E",
+  /** Connected but disarmed — present, not flying. */
+  idle: "#8A8F94",
+  /** Below battery reserve, or battery unknown. */
+  critical: "#C4442A",
+  /** Telemetry gone stale. Overrides everything: we do not know its state. */
+  lost: "#5C6066",
+  /** Selection ring and ghost slots. */
+  signal: "#E8A33D",
+  trail: "#3A3E43",
+} as const;
+
+export type UnitState = { stale: boolean; armed: boolean; batteryPct: number | null };
+
+/** Battery below this reads as critical, matching the envelope's default reserve. */
+const BATTERY_RESERVE_PCT = 20;
+
+export function unitColor(s: UnitState): string {
+  // Order matters. Staleness first: a unit we cannot see is not "nominal" regardless of
+  // what it last told us. Then battery, because it outranks armed state operationally.
+  if (s.stale) return UNIT_COLORS.lost;
+  if (s.batteryPct == null || s.batteryPct < BATTERY_RESERVE_PCT) return UNIT_COLORS.critical;
+  return s.armed ? UNIT_COLORS.nominal : UNIT_COLORS.idle;
+}
+
+/** A unit marker: filled chevron pointing along its heading, or a dot when unknown. */
+export function drawUnit(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  headingDeg: number | null,
+  color: string,
+  selected: boolean,
+): void {
+  if (selected) {
+    ctx.strokeStyle = UNIT_COLORS.signal;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 13, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = color;
+  if (headingDeg == null) {
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  // Chevron, nose along the heading. Compass degrees: 0 = up (north) on screen.
+  const rad = (headingDeg - 90) * (Math.PI / 180);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rad);
+  ctx.beginPath();
+  ctx.moveTo(9, 0);
+  ctx.lineTo(-6, 6);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-6, -6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** A translucent destination slot, drawn before the operator commits. */
+export function drawGhost(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.strokeRect(x - 6, y - 6, 12, 12);
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+/** The line from a unit to where it has been ordered. */
+export function drawOrderLine(
+  ctx: CanvasRenderingContext2D,
+  x1: number, y1: number, x2: number, y2: number,
+): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/** The marquee rectangle. */
+export function drawMarquee(
+  ctx: CanvasRenderingContext2D,
+  x1: number, y1: number, x2: number, y2: number,
+): void {
+  const x = Math.min(x1, x2);
+  const y = Math.min(y1, y2);
+  const w = Math.abs(x2 - x1);
+  const h = Math.abs(y2 - y1);
+  ctx.fillStyle = "rgba(232,163,61,0.08)";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+}
