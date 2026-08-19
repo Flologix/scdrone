@@ -10,7 +10,7 @@
 import { useEffect, useRef } from "react";
 import type { Map as MlMap } from "maplibre-gl";
 import type { WorldStore } from "../world/worldStore";
-import { drawGhost, drawMarquee, drawOrderLine, drawUnit, unitColor } from "./draw";
+import { agentColor, drawGhost, drawMarquee, drawOrderLine, drawOwnerHalo, drawUnit, unitColor } from "./draw";
 import type { ScreenPoint } from "./hitTest";
 
 export type Ghost = { lat: number; lng: number; fromSysid?: number };
@@ -23,17 +23,21 @@ export type UnitLayerProps = {
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
   /** Preview slots to draw, computed by the caller from a pure plan(). */
   ghosts: readonly Ghost[];
+  /** unit id → owning agent id, so owned units carry their agent's halo. */
+  ownership: Readonly<Record<string, string>>;
+  /** sysid → unit id, because the canvas speaks sysids and ownership speaks unit ids. */
+  idBySysid: Readonly<Record<number, string>>;
   /** Receives each frame's projected unit positions, so pointer handlers can hit-test
    *  against exactly what is on screen. */
   onProject: (points: ScreenPoint[]) => void;
 };
 
-export function UnitLayer({ map, store, selected, marquee, ghosts, onProject }: UnitLayerProps) {
+export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, idBySysid, onProject }: UnitLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // Props are mirrored into refs so the loop always sees the latest values without
   // being torn down and restarted on every prop change.
-  const propsRef = useRef({ selected, marquee, ghosts, onProject });
-  propsRef.current = { selected, marquee, ghosts, onProject };
+  const propsRef = useRef({ selected, marquee, ghosts, ownership, idBySysid, onProject });
+  propsRef.current = { selected, marquee, ghosts, ownership, idBySysid, onProject };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -53,7 +57,7 @@ export function UnitLayer({ map, store, selected, marquee, ghosts, onProject }: 
     window.addEventListener("resize", resize);
 
     const frame = () => {
-      const { selected: sel, marquee: mq, ghosts: gh, onProject: emit } = propsRef.current;
+      const { selected: sel, marquee: mq, ghosts: gh, ownership: own, idBySysid: ids, onProject: emit } = propsRef.current;
       const now = Date.now();
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
@@ -87,6 +91,10 @@ export function UnitLayer({ map, store, selected, marquee, ghosts, onProject }: 
           armed: s.armed,
           batteryPct: s.batteryPct,
         });
+        // Ownership sits outside the selection ring: who commands it, and whether the
+        // operator has it selected, are separate facts.
+        const ownerId = own[ids[sysid] ?? ""] ?? null;
+        if (ownerId) drawOwnerHalo(ctx, p.x, p.y, agentColor(ownerId));
         drawUnit(ctx, p.x, p.y, s.headingDeg, color, sel.has(sysid));
       }
 

@@ -12,6 +12,8 @@ import { useWorld } from "@/src/world/useWorld";
 import { Roster } from "@/src/ui/Roster";
 import { Readout } from "@/src/ui/Readout";
 import { FormationBar } from "@/src/ui/FormationBar";
+import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
+import { decide, useAgents } from "@/src/world/useAgents";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -21,6 +23,9 @@ export default function Home() {
   const [map, setMap] = useState<MlMap | null>(null);
   const { store, roster, connected } = useWorld();
   const { selected, setSelected, marquee, onProject } = useSelection(map);
+  // `pending` is already the ghost-preview command in this file; approvals get their
+  // own name rather than shadowing it.
+  const { ownership, pending: pendingApprovals } = useAgents();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
@@ -113,12 +118,15 @@ export default function Home() {
             selected={selected}
             marquee={marquee}
             ghosts={ghosts}
+            ownership={ownership}
+            idBySysid={idBySysid}
             onProject={onProject}
           />
         ) : null}
       </MapView>
       <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
+      <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
       <FormationBar disabled={selected.size === 0} onFormUp={onFormUp} />
     </main>
   );

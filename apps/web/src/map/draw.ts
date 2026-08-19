@@ -113,3 +113,29 @@ export function drawMarquee(
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, y + 0.5, w, h);
 }
+
+/** Ownership halos. Deliberately disjoint from the unit-state ramp above: a unit's health
+ *  and its owner are different questions and must stay separable at a glance. Ported in
+ *  spirit from FLAI's swarmColors.ts. */
+export const AGENT_COLORS = [
+  "#5B8DEF", "#B06FD8", "#3FA9A0", "#D98032", "#C05A7A", "#7A9A3C",
+] as const;
+
+/** Stable id → colour. A hash rather than an allocation counter, so an agent keeps its
+ *  colour across a commander restart. */
+export function agentColor(agentId: string): string {
+  let h = 0;
+  for (let i = 0; i < agentId.length; i++) h = (h * 31 + agentId.charCodeAt(i)) >>> 0;
+  return AGENT_COLORS[h % AGENT_COLORS.length]!;
+}
+
+/** The ownership halo: a ring outside the selection ring, in the owning agent's colour. */
+export function drawOwnerHalo(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, 18, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
