@@ -17,7 +17,9 @@ export type RosterProps = {
 
 export function Roster({ roster, selected, onSelect }: RosterProps) {
   return (
-    <div className="panel" style={{ top: 12, left: 12, width: 232 }}>
+    // Positioned by the left rail in page.tsx, not by itself, so the agent panel can sit
+    // directly beneath it without two components racing to own the same corner.
+    <div className="panel" style={{ position: "static", width: 232 }}>
       <div className="label" style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
         Units · {roster.length}
       </div>

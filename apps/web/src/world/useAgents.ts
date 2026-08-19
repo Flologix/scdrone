@@ -63,3 +63,21 @@ export async function decide(orderId: string, decision: "approve" | "refuse"): P
     body: JSON.stringify({ decision }),
   });
 }
+
+export async function delegateAgent(
+  unitIds: string[],
+  objective: string,
+): Promise<{ ok: boolean; detail?: string }> {
+  const r = await fetch("/api/agents", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ units: unitIds, objective }),
+  });
+  if (r.ok) return { ok: true };
+  const body = (await r.json().catch(() => ({}))) as { error?: string; detail?: unknown };
+  return { ok: false, detail: body.error ?? "could not reach the commander" };
+}
+
+export async function releaseAgent(agentId: string): Promise<void> {
+  await fetch(`/api/agents/${agentId}`, { method: "DELETE" });
+}

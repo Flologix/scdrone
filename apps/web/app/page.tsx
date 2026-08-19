@@ -15,8 +15,9 @@ import { Roster } from "@/src/ui/Roster";
 import { Readout } from "@/src/ui/Readout";
 import { FormationBar } from "@/src/ui/FormationBar";
 import { FlightBar } from "@/src/ui/FlightBar";
+import { AgentRail } from "@/src/ui/AgentRail";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
-import { decide, useAgents } from "@/src/world/useAgents";
+import { decide, delegateAgent, releaseAgent, useAgents } from "@/src/world/useAgents";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -28,7 +29,7 @@ export default function Home() {
   const { selected, setSelected, marquee, onProject } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
-  const { ownership, pending: pendingApprovals } = useAgents();
+  const { agents, ownership, pending: pendingApprovals } = useAgents();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
@@ -111,6 +112,28 @@ export default function Home() {
     [selectedSysids, idBySysid, send],
   );
 
+  const onDelegate = useCallback(
+    (objective: string) => {
+      const ids = selectedSysids.map((s) => idBySysid[s]).filter((id): id is string => Boolean(id));
+      if (ids.length === 0) {
+        setLastVerdict({ verdict: "error", detail: "selected units have no registry entry" });
+        return;
+      }
+      void delegateAgent(ids, objective).then((r) =>
+        setLastVerdict(
+          r.ok
+            ? { verdict: "delegated" }
+            : { verdict: "delegate failed", ...(r.detail ? { detail: r.detail } : {}) },
+        ),
+      );
+    },
+    [selectedSysids, idBySysid],
+  );
+
+  const onRelease = useCallback((agentId: string) => {
+    void releaseAgent(agentId).then(() => setLastVerdict({ verdict: "released" }));
+  }, []);
+
   const onRosterSelect = useCallback(
     (sysid: number, additive: boolean) => {
       setSelected((prev) => {
@@ -140,7 +163,16 @@ export default function Home() {
           />
         ) : null}
       </MapView>
-      <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
+      {/* Left rail: who is flying, then who is commanding them. */}
+      <div style={{ position: "absolute", top: 12, left: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+        <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
+        <AgentRail
+          agents={agents}
+          selectedCount={selected.size}
+          onDelegate={onDelegate}
+          onRelease={onRelease}
+        />
+      </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
       <FlightBar
