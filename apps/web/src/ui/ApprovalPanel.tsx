@@ -16,9 +16,8 @@ export function ApprovalPanel({ pending, onDecide }: ApprovalPanelProps) {
   if (pending.length === 0) return null;
 
   return (
-    // Below the attribution strip, not behind it: MapLibre's compact attribution still
-    // renders expanded on a wide map, and it was covering this panel's own header.
-    <div className="panel" style={{ top: 46, right: 12, width: 320 }}>
+    // Positioned by the right rail, which keeps it clear of the attribution strip.
+    <div className="panel" style={{ position: "static", width: 320 }}>
       <div
         className="label"
         style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", color: "var(--signal)" }}

@@ -16,6 +16,7 @@ import { Readout } from "@/src/ui/Readout";
 import { FormationBar } from "@/src/ui/FormationBar";
 import { FlightBar } from "@/src/ui/FlightBar";
 import { AgentRail } from "@/src/ui/AgentRail";
+import { Profile3D } from "@/src/ui/Profile3D";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
 import { decide, delegateAgent, releaseAgent, useAgents } from "@/src/world/useAgents";
 
@@ -174,7 +175,11 @@ export default function Home() {
         />
       </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
-      <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
+      {/* Right rail: what needs a decision, then the vertical view the map cannot give. */}
+      <div style={{ position: "absolute", top: 46, right: 12, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end" }}>
+        <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
+        <Profile3D store={store} selected={selected} ownership={ownership} idBySysid={idBySysid} />
+      </div>
       <FlightBar
         disabled={selected.size === 0}
         onTakeoff={onTakeoff}
