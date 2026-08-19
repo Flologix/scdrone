@@ -42,6 +42,31 @@ export function buildFormUp(
     : { verb: "form_up", units, shape: normalised };
 }
 
+/**
+ * Get airborne. Altitude is a real parameter here rather than a derived one — how high to
+ * climb is the operator's decision and nothing else in the world determines it.
+ */
+export function buildTakeoff(
+  sysids: readonly number[],
+  ids: UnitIdMap,
+  altM: number,
+): Of<"takeoff"> {
+  const units = resolve(sysids, ids);
+  if (!Number.isFinite(altM) || altM <= 0) {
+    throw new Error(`bad_altitude: takeoff altitude must be greater than 0, got ${altM}`);
+  }
+  return { verb: "takeoff", units, alt: altM };
+}
+
+export function buildLand(sysids: readonly number[], ids: UnitIdMap): Of<"land"> {
+  return { verb: "land", units: resolve(sysids, ids) };
+}
+
+/** Stop and hold. The one order an operator reaches for when something looks wrong. */
+export function buildHalt(sysids: readonly number[], ids: UnitIdMap): Of<"halt"> {
+  return { verb: "halt", units: resolve(sysids, ids) };
+}
+
 export type CommandResult = {
   ok: boolean;
   verdict: string;

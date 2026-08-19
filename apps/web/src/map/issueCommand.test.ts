@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildGoto, buildFormUp } from "./issueCommand";
+import { buildGoto, buildFormUp, buildTakeoff, buildLand, buildHalt } from "./issueCommand";
 
 const ids = { 1: "uuid-1", 2: "uuid-2" } as Record<number, string>;
 
@@ -36,5 +36,35 @@ describe("buildFormUp", () => {
 
   test("normalises a shape alias", () => {
     expect(buildFormUp([1], ids, "arrowhead", null).shape).toBe("wedge");
+  });
+});
+
+describe("fleet commands", () => {
+  test("takeoff carries the altitude", () => {
+    expect(buildTakeoff([1, 2], ids, 30)).toEqual({
+      verb: "takeoff", units: ["uuid-1", "uuid-2"], alt: 30,
+    });
+  });
+
+  test("takeoff rejects a non-positive altitude — a takeoff to 0 m is not a takeoff", () => {
+    expect(() => buildTakeoff([1], ids, 0)).toThrowError(/altitude/);
+    expect(() => buildTakeoff([1], ids, -5)).toThrowError(/altitude/);
+  });
+
+  test("land and halt name their units and nothing else", () => {
+    expect(buildLand([1], ids)).toEqual({ verb: "land", units: ["uuid-1"] });
+    expect(buildHalt([1, 2], ids)).toEqual({ verb: "halt", units: ["uuid-1", "uuid-2"] });
+  });
+
+  test("every fleet command refuses an empty selection", () => {
+    expect(() => buildTakeoff([], ids, 30)).toThrowError(/no_selection/);
+    expect(() => buildLand([], ids)).toThrowError(/no_selection/);
+    expect(() => buildHalt([], ids)).toThrowError(/no_selection/);
+  });
+
+  test("every fleet command refuses an unmapped sysid", () => {
+    expect(() => buildTakeoff([9], ids, 30)).toThrowError(/unmapped_sysid: 9/);
+    expect(() => buildLand([9], ids)).toThrowError(/unmapped_sysid: 9/);
+    expect(() => buildHalt([9], ids)).toThrowError(/unmapped_sysid: 9/);
   });
 });

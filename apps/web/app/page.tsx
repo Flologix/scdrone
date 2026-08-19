@@ -7,11 +7,14 @@ import { MapView } from "@/src/map/MapView";
 import { UnitLayer } from "@/src/map/UnitLayer";
 import { useSelection } from "@/src/map/useSelection";
 import { useGhosts, type PendingCommand } from "@/src/map/useGhosts";
-import { buildFormUp, buildGoto, postCommand, type UnitIdMap } from "@/src/map/issueCommand";
+import {
+  buildFormUp, buildGoto, buildHalt, buildLand, buildTakeoff, postCommand, type UnitIdMap,
+} from "@/src/map/issueCommand";
 import { useWorld } from "@/src/world/useWorld";
 import { Roster } from "@/src/ui/Roster";
 import { Readout } from "@/src/ui/Readout";
 import { FormationBar } from "@/src/ui/FormationBar";
+import { FlightBar } from "@/src/ui/FlightBar";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
 import { decide, useAgents } from "@/src/world/useAgents";
 
@@ -95,6 +98,19 @@ export default function Home() {
     [selectedSysids, idBySysid, send],
   );
 
+  const onTakeoff = useCallback(
+    (altM: number) => void send(() => buildTakeoff(selectedSysids, idBySysid, altM)),
+    [selectedSysids, idBySysid, send],
+  );
+  const onHalt = useCallback(
+    () => void send(() => buildHalt(selectedSysids, idBySysid)),
+    [selectedSysids, idBySysid, send],
+  );
+  const onLand = useCallback(
+    () => void send(() => buildLand(selectedSysids, idBySysid)),
+    [selectedSysids, idBySysid, send],
+  );
+
   const onRosterSelect = useCallback(
     (sysid: number, additive: boolean) => {
       setSelected((prev) => {
@@ -127,6 +143,12 @@ export default function Home() {
       <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
+      <FlightBar
+        disabled={selected.size === 0}
+        onTakeoff={onTakeoff}
+        onHalt={onHalt}
+        onLand={onLand}
+      />
       <FormationBar disabled={selected.size === 0} onFormUp={onFormUp} />
     </main>
   );
