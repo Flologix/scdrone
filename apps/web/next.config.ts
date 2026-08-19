@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  // The dev-mode indicator is a floating button in the bottom-left corner, exactly
+  // where the status readout lives. It is dev-only, but it obscures the one panel an
+  // operator checks before acting.
+  devIndicators: false,
   // The workspace packages ship TypeScript sources, not built JS.
   transpilePackages: ["@scdrone/commands", "@scdrone/runtime"],
   // Those packages import sibling modules with a `.js` extension (required by

@@ -1,0 +1,44 @@
+/* VANTA — near-monochrome, engineering-grade. Every element carries information or
+   gets cut. Colour is a signal, never decoration: the chrome spends none, so the unit
+   state ramp on the canvas is the only colour on screen and reads at a glance. */
+:root {
+  --ink-0: #0A0A0B; --ink-1: #131417; --ink-2: #1B1D21;
+  --line: #26292B; --line-strong: #3A3E43;
+  --paper: #E8E6E1; --muted: #8A8F94; --dim: #5C6066;
+  --signal: #E8A33D;
+  --ok: #4E9B6E; --warn: #E8A33D; --crit: #C4442A;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --sans: "IBM Plex Sans", system-ui, sans-serif;
+}
+
+.panel {
+  position: absolute; background: rgba(19, 20, 23, 0.92);
+  border: 1px solid var(--line); backdrop-filter: blur(4px);
+  font-family: var(--sans); color: var(--paper);
+}
+
+.label {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--dim);
+}
+
+.row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 10px; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.row:last-child { border-bottom: 0; }
+.row.sel { background: var(--ink-2); box-shadow: inset 2px 0 0 var(--signal); }
+
+.dot { width: 7px; height: 7px; flex: none; }
+
+.btn {
+  appearance: none; border: 1px solid var(--line-strong); background: transparent;
+  color: var(--paper); font-family: var(--mono); font-size: 10.5px;
+  letter-spacing: 0.08em; text-transform: uppercase; padding: 6px 9px;
+  cursor: pointer; transition: border-color 0.12s, color 0.12s;
+}
+.btn:hover { border-color: var(--signal); color: var(--signal); }
+.btn:disabled { opacity: 0.4; cursor: default; border-color: var(--line); color: var(--dim); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

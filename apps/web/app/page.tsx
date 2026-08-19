@@ -2,12 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Map as MlMap } from "maplibre-gl";
+import type { Command, FormationId } from "@scdrone/commands";
 import { MapView } from "@/src/map/MapView";
 import { UnitLayer } from "@/src/map/UnitLayer";
 import { useSelection } from "@/src/map/useSelection";
 import { useGhosts, type PendingCommand } from "@/src/map/useGhosts";
-import { buildGoto, postCommand, type UnitIdMap } from "@/src/map/issueCommand";
+import { buildFormUp, buildGoto, postCommand, type UnitIdMap } from "@/src/map/issueCommand";
 import { useWorld } from "@/src/world/useWorld";
+import { Roster } from "@/src/ui/Roster";
+import { Readout } from "@/src/ui/Readout";
+import { FormationBar } from "@/src/ui/FormationBar";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -16,7 +20,7 @@ const HOME: [number, number] = [149.165237, -35.363262];
 export default function Home() {
   const [map, setMap] = useState<MlMap | null>(null);
   const { store, roster, connected } = useWorld();
-  const { selected, marquee, onProject } = useSelection(map);
+  const { selected, setSelected, marquee, onProject } = useSelection(map);
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
@@ -38,7 +42,10 @@ export default function Home() {
   const ghosts = useGhosts(store, selected, idBySysid, pending);
   const selectedSysids = useMemo(() => [...selected], [selected]);
 
-  const send = useCallback(async (build: () => ReturnType<typeof buildGoto>) => {
+  // Any Command: the builders throw on an unmapped sysid or empty selection, so the
+  // build runs inside the try and a refusal reaches the readout the same way a
+  // server-side verdict does.
+  const send = useCallback(async (build: () => Command) => {
     try {
       const result = await postCommand(build());
       setLastVerdict({ verdict: result.verdict, ...(result.detail ? { detail: result.detail } : {}) });
@@ -75,6 +82,27 @@ export default function Home() {
     };
   }, [map, selected, selectedSysids, idBySysid, send]);
 
+  const onFormUp = useCallback(
+    (shape: FormationId, inPlace: boolean) => {
+      if (!inPlace) return; // shift-click placement lands in a later pass
+      void send(() => buildFormUp(selectedSysids, idBySysid, shape, null));
+    },
+    [selectedSysids, idBySysid, send],
+  );
+
+  const onRosterSelect = useCallback(
+    (sysid: number, additive: boolean) => {
+      setSelected((prev) => {
+        if (!additive) return new Set([sysid]);
+        const next = new Set(prev);
+        if (next.has(sysid)) next.delete(sysid);
+        else next.add(sysid);
+        return next;
+      });
+    },
+    [setSelected],
+  );
+
   return (
     <main style={{ position: "absolute", inset: 0 }}>
       <MapView center={HOME} onReady={onReady}>
@@ -89,10 +117,9 @@ export default function Home() {
           />
         ) : null}
       </MapView>
-      <div style={{ position: "absolute", top: 12, left: 12, fontFamily: "monospace", fontSize: 12, color: "#8A8F94" }}>
-        {connected ? "MQTT connected" : "MQTT disconnected"} · {roster.length} units ·{" "}
-        {selected.size} selected · {lastVerdict ? lastVerdict.verdict : "—"}
-      </div>
+      <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
+      <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
+      <FormationBar disabled={selected.size === 0} onFormUp={onFormUp} />
     </main>
   );
 }

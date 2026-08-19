@@ -33,9 +33,13 @@ export function MapView({ center, zoom = 18, onReady, children }: MapViewProps) 
       // so rotation is disabled on the handler instead of at the option.
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true },
+      // Attribution to the top-right: the roster owns the top-left and the whole bottom
+      // strip belongs to the status readout and the formation bar, which a 511px-wide
+      // attribution bar would otherwise sit on top of and truncate.
+      attributionControl: false,
     });
     map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-right");
     mapRef.current = map;
     map.on("load", () => {
       setReady(true);

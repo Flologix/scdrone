@@ -1,0 +1,53 @@
+"use client";
+
+// The unit roster. Reads the 2 Hz snapshot from useWorld, never the render store — a
+// list of names does not need to keep pace with the canvas.
+//
+// State colour comes from the same `unitColor` the canvas uses, so the panel and the
+// map can never disagree about whether a unit is healthy.
+
+import { unitColor } from "../map/draw";
+import type { RosterEntry } from "../world/useWorld";
+
+export type RosterProps = {
+  roster: readonly RosterEntry[];
+  selected: ReadonlySet<number>;
+  onSelect: (sysid: number, additive: boolean) => void;
+};
+
+export function Roster({ roster, selected, onSelect }: RosterProps) {
+  return (
+    <div className="panel" style={{ top: 12, left: 12, width: 232 }}>
+      <div className="label" style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
+        Units · {roster.length}
+      </div>
+      {roster.length === 0 ? (
+        <div style={{ padding: "10px", color: "var(--dim)", fontFamily: "var(--mono)", fontSize: 11 }}>
+          no telemetry
+        </div>
+      ) : (
+        roster.map((u) => (
+          <button
+            key={u.sysid}
+            className={`row${selected.has(u.sysid) ? " sel" : ""}`}
+            style={{ width: "100%", background: "none", border: 0, borderBottom: "1px solid var(--line)", textAlign: "left", cursor: "pointer", color: "inherit" }}
+            onClick={(e) => onSelect(u.sysid, e.shiftKey)}
+          >
+            <span
+              className="dot"
+              style={{ background: unitColor({ stale: u.stale, armed: u.armed, batteryPct: u.batteryPct }) }}
+            />
+            <span style={{ width: 26 }}>{u.sysid}</span>
+            <span style={{ width: 52, color: "var(--muted)" }}>
+              {u.altRelM == null ? "—" : `${u.altRelM.toFixed(0)} m`}
+            </span>
+            <span style={{ width: 40, color: "var(--muted)" }}>
+              {u.batteryPct == null ? "—" : `${u.batteryPct}%`}
+            </span>
+            <span style={{ color: "var(--dim)", fontSize: 10 }}>{u.stale ? "STALE" : u.mode ?? ""}</span>
+          </button>
+        ))
+      )}
+    </div>
+  );
+}
