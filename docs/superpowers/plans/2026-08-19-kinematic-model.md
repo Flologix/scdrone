@@ -1035,8 +1035,12 @@ Inside `parseTelemetry`, before the return, add:
   const vn = pick(o, "vel_n_m_s");
   const ve = pick(o, "vel_e_m_s");
   const vd = pick(o, "vel_d_m_s");
+  // `+ 0` collapses signed zero. Negating a reported `vel_d_m_s: 0` yields `-0`, which
+  // is not Object.is-equal to `0` and so fails strict comparisons while being invisible
+  // in output — the same trap `vec3()` guards against in @scdrone/commands. This path
+  // builds the object directly and so has to guard it here too.
   const velocityENU =
-    vn != null && ve != null ? { e: ve, n: vn, u: vd != null ? -vd : 0 } : null;
+    vn != null && ve != null ? { e: ve + 0, n: vn + 0, u: (vd != null ? -vd : 0) + 0 } : null;
 ```
 and add `velocityENU,` to the returned object.
 
