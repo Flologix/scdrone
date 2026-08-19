@@ -1,0 +1,14 @@
+{
+  "name": "@scdrone/bridge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "./src/bridge.js",
+  "scripts": {
+    "start": "node src/bridge.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1",
+    "node-mavlink": "^2.3.0"
+  }
+}
