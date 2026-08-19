@@ -80,11 +80,14 @@ export async function POST(req: Request) {
 /** GET /api/command — the current world, for eyeballing what the planner sees. */
 export async function GET() {
   const rt = await getRuntime();
-  const world = await rt.world();
+  // The map speaks MAVLink sysids; WorldState's Unit does not carry one, so the
+  // registry records are joined in to give the browser both halves of the mapping.
+  const [world, units] = await Promise.all([rt.world(), rt.units()]);
+  const sysidById = new Map(units.map((u) => [u.id, u.sysid]));
   return json({
     now: world.nowMs,
     units: world.units.map((u) => ({
-      id: u.id, name: u.name, position: u.position,
+      id: u.id, name: u.name, sysid: sysidById.get(u.id) ?? null, position: u.position,
       alt_rel_m: u.altRelM, battery_pct: u.batteryPct, armed: u.armed,
       telemetry_age_ms: u.lastTelemetryAt ? world.nowMs - u.lastTelemetryAt : null,
     })),

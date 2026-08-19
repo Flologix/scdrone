@@ -3,6 +3,13 @@
 // Next.js route handlers are request-scoped; the MQTT subscription is not. Holding it
 // on a module singleton keeps a single subscription alive across requests instead of
 // reconnecting on every call.
+//
+// The singleton hangs off globalThis rather than a module-level `let`, because a dev
+// HMR reload hands the route a FRESH copy of this module. The old copy keeps its client
+// alive, so two instances end up sharing one client id and take each other's session
+// over every two seconds — telemetry arrives in bursts and every publish lands in a
+// disconnected window. The client id carries a random suffix for the same reason at a
+// larger scale: two web replicas must not collide either.
 
 import {
   TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadUnits,
@@ -18,14 +25,17 @@ type Runtime = {
   world: () => Promise<ReturnType<typeof buildWorldState>>;
 };
 
-let started: Promise<Runtime> | null = null;
+const KEY = Symbol.for("scdrone.runtime");
+type Holder = { [KEY]?: Promise<Runtime> };
+const holder = globalThis as unknown as Holder;
 
 async function start(): Promise<Runtime> {
   const config = readConfig();
   const pool = getPool(config.databaseUrl);
   const cache = new TelemetryCache();
 
-  const client: MqttLike = await connect(config.mqttUrl, `scdrone-web-${process.pid}`);
+  const clientId = `scdrone-web-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const client: MqttLike = await connect(config.mqttUrl, clientId);
   client.subscribe(`${config.telemetryPrefix}/+`, { qos: 0 }, (err) => {
     if (err) console.error("[runtime] telemetry subscribe failed:", err.message);
   });
@@ -50,6 +60,6 @@ async function start(): Promise<Runtime> {
 /** Named `getRuntime`, not `runtime`: Next.js route segments reserve `runtime` as a
  *  config export, and a route importing this would shadow it. */
 export function getRuntime(): Promise<Runtime> {
-  if (!started) started = start();
-  return started;
+  holder[KEY] ??= start();
+  return holder[KEY];
 }
