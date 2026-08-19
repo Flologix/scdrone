@@ -28,7 +28,7 @@ scdrone is a clean-room rebuild of `~/Projects/FLAI_GCS_Version`. That project s
 | 2 — bridge + dispatch | ✅ a `curl` flies a SITL drone end to end |
 | 3 — kinematic model | ✅ 3D position + velocity, CPA prediction, `stack` formation |
 | 4 — map + renderer | ✅ RTS map: marquee select, control groups, right-click move, ghost preview, VANTA chrome |
-| 5 — commander runtime | not planned yet |
+| 5 — commander runtime | 📝 **plan written, not executed** — `2026-08-19-commander-runtime.md`, start at Task 1 |
 
 Work happens on branch `feat/commands-package`. 355 tests.
 
