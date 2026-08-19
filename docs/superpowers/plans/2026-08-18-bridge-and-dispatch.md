@@ -1767,6 +1767,7 @@ git commit -m "feat(runtime): order audit log and public barrel"
 **Files:**
 - Create: `packages/bridge/package.json`
 - Create: `packages/bridge/src/bridge.js`
+- Create: `packages/bridge/src/mavlink-sitl-telemetry.js`
 - Create: `packages/bridge/README.md`
 
 **Read the porting constraint at the top of this plan before starting.**
@@ -1808,9 +1809,15 @@ meets the API it was written against.
 mkdir -p ~/Projects/scdrone/packages/bridge/src
 cp ~/Projects/FLAI_GCS_Version/frontend/scripts/mavlink-mqtt-bridge.js \
    ~/Projects/scdrone/packages/bridge/src/bridge.js
-wc -l ~/Projects/scdrone/packages/bridge/src/bridge.js
+cp ~/Projects/FLAI_GCS_Version/frontend/scripts/mavlink-sitl-telemetry.js \
+   ~/Projects/scdrone/packages/bridge/src/mavlink-sitl-telemetry.js
+wc -l ~/Projects/scdrone/packages/bridge/src/*.js
 ```
-Expected: 1691 lines.
+Expected: 1691 lines for `bridge.js`, 219 for `mavlink-sitl-telemetry.js`.
+
+`bridge.js` line 90 does `require("./mavlink-sitl-telemetry.js")` for `sendMavlinkV2Outbound`.
+Without it the module fails to load. That sibling has no further local dependencies (only
+`dgram`, `stream`, `node-mavlink`), so copying it does not cascade.
 
 - [ ] **Step 3: Make exactly these adaptations, and no others**
 
