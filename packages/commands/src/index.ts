@@ -62,3 +62,17 @@ export {
 export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
 export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
+
+export {
+  add, cross, dot, norm, scale, sub, vec3, ZERO,
+  type Vec3,
+} from "./vec3.js";
+
+export {
+  bodyToENU, frameAt, fromENU, toENU,
+  type Frame, type Geo,
+} from "./frame.js";
+
+export { formationOffsets } from "./formationOffsets.js";
+
+export { closestApproach, DEFAULT_HORIZON_S, type Approach, type Kinematic } from "./cpa.js";

@@ -47,6 +47,24 @@ describe("public surface", () => {
   test("does not leak the hungarian solver — an internal detail", () => {
     expect("hungarian" in api).toBe(false);
   });
+
+  test("exports vector arithmetic", () => {
+    expect(api.vec3).toBeTypeOf("function");
+    expect(api.norm).toBeTypeOf("function");
+    expect(api.ZERO).toEqual({ e: 0, n: 0, u: 0 });
+  });
+
+  test("exports the ENU frame", () => {
+    expect(api.frameAt).toBeTypeOf("function");
+    expect(api.toENU).toBeTypeOf("function");
+    expect(api.fromENU).toBeTypeOf("function");
+    expect(api.bodyToENU).toBeTypeOf("function");
+  });
+
+  test("exports formation offsets and conflict prediction", () => {
+    expect(api.formationOffsets).toBeTypeOf("function");
+    expect(api.closestApproach).toBeTypeOf("function");
+  });
 });
 
 describe("end-to-end: tool call to targets", () => {
