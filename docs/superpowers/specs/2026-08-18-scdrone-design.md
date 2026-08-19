@@ -146,6 +146,13 @@ plan(command, world) → UnitTarget[]     // pure; all geometry lives here
 dispatch(targets)    → OrderResult      // MQTT publish + verification
 ```
 
+**Kinematic model (Plan 3 amendment).** Units carry position *and* velocity as `Vec3`
+values in a local East-North-Up tangent frame anchored per-operation at the relevant
+centroid. Formations are `Vec3` offsets in a body frame, so altitude is a real dimension
+rather than a side-channel scalar. Velocity is an input to planning, not an output —
+ArduPilot's GOTO path commands position only, so `UnitTarget` stays positional and the
+dispatch wire format is unchanged.
+
 `plan()` being pure buys two properties:
 
 - It is the entire testable surface for formation correctness — input/output, no mocking.
