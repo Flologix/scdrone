@@ -26,7 +26,7 @@ const deps = (over: Partial<RegistryDeps> = {}): RegistryDeps => ({
   pool: {} as never,
   store: fakeStore() as never,
   world: async () => world,
-  runTurn: vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [] })),
+  runTurn: vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [], orderKeys: ["k"] })),
   ...over,
 });
 
@@ -65,7 +65,7 @@ describe("delegate", () => {
   });
 
   test("delegating wakes the agent immediately", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [], orderKeys: ["k"] }));
     const r = new AgentRegistry(deps({ runTurn }));
     await r.delegate(["u-1"], "hold");
     await r.drain();
@@ -76,7 +76,7 @@ describe("delegate", () => {
 
 describe("event routing", () => {
   test("routes an event only to the owning agent", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: ["x"] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: ["x"], orderKeys: [] }));
     const r = new AgentRegistry(deps({ runTurn }));
     const a = await r.delegate(["u-1"], "one");
     await r.delegate(["u-2"], "two");
@@ -91,7 +91,7 @@ describe("event routing", () => {
   });
 
   test("suppresses an event for units nobody owns", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] }));
     const r = new AgentRegistry(deps({ runTurn }));
     await r.delegate(["u-1"], "one");
     await r.drain();
@@ -102,7 +102,7 @@ describe("event routing", () => {
   });
 
   test("does not wake twice for the same event", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] }));
     const r = new AgentRegistry(deps({ runTurn }));
     await r.delegate(["u-1"], "one");
     await r.drain();
@@ -116,7 +116,7 @@ describe("event routing", () => {
   test("issuing an order clears handled events, so arrival can fire again", async () => {
     // A new order makes every prior conclusion provisional: arriving at the new target
     // is genuinely new information.
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 1, notes: [], orderKeys: ["k"] }));
     const r = new AgentRegistry(deps({ runTurn }));
     await r.delegate(["u-1"], "one");
     await r.drain();
@@ -131,7 +131,7 @@ describe("event routing", () => {
 
 describe("preemption", () => {
   test("releases the named units and wakes the agent", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] }));
     const r = new AgentRegistry(deps({ runTurn }));
     const a = await r.delegate(["u-1", "u-2", "u-3"], "three");
     await r.drain();
@@ -157,7 +157,7 @@ describe("preemption", () => {
   });
 
   test("preempting units nobody owns is a no-op", async () => {
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] }));
     const r = new AgentRegistry(deps({ runTurn }));
     await r.delegate(["u-1"], "one");
     await r.drain();
@@ -178,15 +178,117 @@ describe("rehydrate", () => {
     expect(r.list()).toHaveLength(1);
   });
 
+  test("does not resurrect an active row that owns nothing", async () => {
+    // Seen for real: a crash left an agent row `active` with an empty unit list. It
+    // rehydrated, held nothing, could never act, and sat in the UI looking alive.
+    const store = fakeStore();
+    await store.insertAgent({} as never, { id: "a-1", unitIds: [], objective: "orphaned" });
+    const r = new AgentRegistry(deps({ store: store as never }));
+    await r.rehydrate();
+    expect(r.list().filter((a) => a.state !== "ended")).toHaveLength(0);
+    expect(store.updateAgent).toHaveBeenCalledWith({}, "a-1", expect.objectContaining({ state: "ended" }));
+  });
+
   test("rehydration does not immediately burn a turn", async () => {
     // Resuming from live telemetry means waiting for the next real event, not
     // re-deciding on startup with a world that has not changed.
     const store = fakeStore();
     await store.insertAgent({} as never, { id: "a-1", unitIds: ["u-1"], objective: "x" });
-    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [] }));
+    const runTurn = vi.fn(async () => ({ state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] }));
     const r = new AgentRegistry(deps({ store: store as never, runTurn }));
     await r.rehydrate();
     await r.drain();
     expect(runTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe("loop breaking", () => {
+  // The defect this guards: given "move 80 m north of where you are now", the agent
+  // moved 80 m, the arrival woke it, it read the same objective against its new
+  // position, and ordered another 80 m north. Five times in sixty seconds. The aircraft
+  // was 493 m downrange before a human stopped it, and nothing in the envelope objects —
+  // every one of those orders is individually legal.
+  const repeatTurn = (verb: string) =>
+    vi.fn(async () => ({
+      state: "active" as const,
+      ordersIssued: 1,
+      notes: [`${verb} → pass (dispatched)`],
+      orderKeys: [`${verb}:{"bearingDeg":0,"distanceM":80}`],
+    }));
+
+  test("an agent repeating an identical order is stopped", async () => {
+    const runTurn = repeatTurn("move");
+    const r = new AgentRegistry(deps({ runTurn }));
+    const a = await r.delegate(["u-1"], "move 80 m north of where you are now");
+    await r.drain();
+
+    // Arrival wakes it; it repeats the same order; the second identical order is the
+    // signal that the objective cannot be reached this way.
+    for (let i = 0; i < 5; i++) {
+      await r.handleEvents([{ kind: "arrived", units: ["u-1"] }]);
+      await r.drain();
+    }
+
+    if (!a.ok) return;
+    const agent = r.list().find((x) => x.id === a.agentId)!;
+    expect(agent.state).toBe("error");
+    expect(agent.notes.join(" ")).toMatch(/same order twice/i);
+    // Three turns at most: the delegation, the first arrival, and the second arrival
+    // whose identical order reveals the loop. It must not reach the fourth.
+    expect(runTurn.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  test("a different order after the first does not trip the breaker", async () => {
+    let n = 0;
+    const runTurn = vi.fn(async () => {
+      n += 1;
+      return {
+        state: "active" as const, ordersIssued: 1, notes: [`move → pass`],
+        orderKeys: [`move:{"bearingDeg":0,"distanceM":${n * 10}}`],
+      };
+    });
+    const r = new AgentRegistry(deps({ runTurn }));
+    const a = await r.delegate(["u-1"], "patrol");
+    await r.drain();
+    await r.handleEvents([{ kind: "arrived", units: ["u-1"] }]);
+    await r.drain();
+    if (!a.ok) return;
+    expect(r.list().find((x) => x.id === a.agentId)!.state).toBe("active");
+  });
+
+  test("a turn that issues nothing does not trip the breaker", async () => {
+    const runTurn = vi.fn(async () => ({
+      state: "satisfied" as const, ordersIssued: 0, notes: [], orderKeys: [],
+    }));
+    const r = new AgentRegistry(deps({ runTurn }));
+    const a = await r.delegate(["u-1"], "hold");
+    await r.drain();
+    if (!a.ok) return;
+    expect(r.list().find((x) => x.id === a.agentId)!.state).toBe("satisfied");
+  });
+});
+
+describe("release", () => {
+  test("a turn finishing after release does not resurrect the agent", async () => {
+    // release() ran while a turn was already in flight; the turn completed and wrote the
+    // agent back to active, so it kept its state and looked alive in the UI.
+    let unblock: () => void = () => {};
+    const gate = new Promise<void>((res) => { unblock = res; });
+    const runTurn = vi.fn(async () => {
+      await gate;
+      return { state: "active" as const, ordersIssued: 1, notes: ["move → pass"], orderKeys: ["move:x"] };
+    });
+
+    const r = new AgentRegistry(deps({ runTurn }));
+    const a = await r.delegate(["u-1"], "hold");
+    if (!a.ok) return;
+
+    await r.release(a.agentId);      // turn is still blocked inside runTurn
+    unblock();
+    await r.drain();
+
+    const agent = r.list().find((x) => x.id === a.agentId)!;
+    expect(agent.state).toBe("ended");
+    expect(r.ownerOfUnit("u-1")).toBeNull();
   });
 });

@@ -36,6 +36,14 @@ export type TurnResult = {
   ordersIssued: number;
   /** Human-readable trail for the order log and the operator. */
   notes: string[];
+  /**
+   * Stable identity of each order issued, so the registry can spot an agent repeating
+   * itself. A relative objective — "move 80 m north of where you are now" — is satisfied
+   * by no position, so an agent acting on it will re-issue the same order every time it
+   * arrives, forever. Every one of those orders is individually legal, so the envelope
+   * never objects.
+   */
+  orderKeys: string[];
 };
 
 function describeUnits(world: WorldState, owned: readonly UnitId[]): string {
@@ -114,12 +122,19 @@ function buildMessages(agent: AgentRecord, event: AgentEvent, world: WorldState)
   ];
 }
 
+/** Identity of a command for repeat detection: the verb and its arguments, units aside. */
+function orderKey(command: Command): string {
+  const { verb, units: _units, ...rest } = command as Record<string, unknown> & { verb: string; units: unknown };
+  return `${verb}:${JSON.stringify(rest, Object.keys(rest).sort())}`;
+}
+
 export async function runTurn(
   agent: AgentRecord,
   event: AgentEvent,
   deps: TurnDeps,
 ): Promise<TurnResult> {
   const notes: string[] = [];
+  const orderKeys: string[] = [];
   const world = await deps.world();
 
   let turn;
@@ -129,7 +144,7 @@ export async function runTurn(
     // Parking beats retrying: a model that is down stays down, and a loop that keeps
     // trying burns a GPU while an operator sees nothing wrong.
     notes.push(`llm_failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { state: "error", ordersIssued: 0, notes };
+    return { state: "error", ordersIssued: 0, notes, orderKeys };
   }
 
   const calls = turn.toolCalls.slice(0, MAX_TOOL_CALLS_PER_TURN);
@@ -165,6 +180,7 @@ export async function runTurn(
     };
     const result = await deps.execute(order);
     ordersIssued++;
+    orderKeys.push(orderKey(command));
     notes.push(`${command.verb} → ${result.verdict.kind}${result.dispatched ? " (dispatched)" : ""}`);
   }
 
@@ -173,5 +189,5 @@ export async function runTurn(
   // on the next event.
   const state: AgentState = ordersIssued === 0 && notes.length === 0 ? "satisfied" : "active";
   if (turn.content) notes.push(`said: ${turn.content.slice(0, 200)}`);
-  return { state, ordersIssued, notes };
+  return { state, ordersIssued, notes, orderKeys };
 }

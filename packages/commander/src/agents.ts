@@ -20,6 +20,8 @@ export type LiveAgent = {
   handled: Set<string>;
   /** Most recent turn notes, surfaced to the operator. */
   notes: string[];
+  /** What the previous turn was woken by and what it ordered, for the repeat breaker. */
+  lastTurn: { eventKey: string; orderKeys: string[] } | null;
 };
 
 export type RegistryDeps = {
@@ -81,7 +83,8 @@ export class AgentRegistry {
     }
 
     this.#agents.set(agentId, {
-      id: agentId, units: [...units], objective, state: "active", handled: new Set(), notes: [],
+      id: agentId, units: [...units], objective, state: "active", handled: new Set(),
+      notes: [], lastTurn: null,
     });
     this.#enqueue(agentId, { kind: "delegated" });
     return { ok: true, agentId };
@@ -140,6 +143,14 @@ export class AgentRegistry {
   async rehydrate(): Promise<void> {
     const rows = await this.#deps.store.loadActiveAgents(this.#deps.pool);
     for (const row of rows) {
+      // An active row owning nothing cannot act and never will. Ending it here beats
+      // resurrecting something that will sit in the UI looking alive.
+      if (row.unitIds.length === 0) {
+        await this.#deps.store.updateAgent(this.#deps.pool, row.id, {
+          state: "ended", detail: "rehydrated with no units — ended",
+        });
+        continue;
+      }
       const claimed = claim(this.#ownership, row.id, row.unitIds);
       if (!claimed.ok) {
         console.error(`[commander] rehydrate: ${row.id} conflicts, skipping`, claimed.conflicts);
@@ -148,7 +159,7 @@ export class AgentRegistry {
       this.#ownership = claimed.ownership;
       this.#agents.set(row.id, {
         id: row.id, units: [...row.unitIds], objective: row.objective,
-        state: row.state, handled: new Set(), notes: [],
+        state: row.state, handled: new Set(), notes: [], lastTurn: null,
       });
     }
     // Deliberately no wake. §4.5 says agents resume from live telemetry, which means
@@ -192,8 +203,46 @@ export class AgentRegistry {
       event,
     );
 
+    // Re-read rather than reuse `agent`: release() or preempt() may have ended it while
+    // this turn was in flight, and writing the turn's state now would resurrect it.
+    // (Re-reading also stops TypeScript narrowing the check away from the guard above,
+    // which it would otherwise consider impossible — it cannot see the mutation.)
+    const current = this.#agents.get(agentId);
+    if (!current || current.state === "ended") return;
+
+    // Repeat breaker. The signature of a runaway is narrow and worth matching exactly:
+    // the *same event* answered with the *same order*, twice running. That is an agent
+    // chasing an objective relative to its own position — "80 m north of where you are"
+    // — which no position satisfies, so it re-orders on every arrival and flies until
+    // the geofence stops it. Every individual order is legal, so nothing else objects.
+    //
+    // Matching on the order alone would be wrong: answering two different battery
+    // warnings with two `halt`s is correct behaviour, not a loop.
+    const key = eventKey(event);
+    const last = agent.lastTurn;
+    const repeated =
+      last != null &&
+      last.eventKey === key &&
+      result.orderKeys.length > 0 &&
+      result.orderKeys.length === last.orderKeys.length &&
+      result.orderKeys.every((k, i) => k === last.orderKeys[i]);
+
+    if (repeated) {
+      agent.state = "error";
+      agent.notes = [
+        `answered ${key} with the same order twice running (${result.orderKeys.join(", ")}) — the`,
+        "objective may be relative to the units' own position, which no position satisfies.",
+        "Stopped so it cannot keep flying. Release it, or re-delegate with a fixed objective.",
+      ];
+      await this.#deps.store.updateAgent(this.#deps.pool, agentId, {
+        state: "error", detail: agent.notes.join(" ").slice(0, 500),
+      });
+      return;
+    }
+
     agent.state = result.state;
     agent.notes = result.notes;
+    agent.lastTurn = { eventKey: key, orderKeys: result.orderKeys };
     if (result.ordersIssued > 0) {
       // A new order makes every prior conclusion provisional, so previously handled
       // events become relevant again — arriving at the *new* target is real news.
