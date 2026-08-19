@@ -43,6 +43,11 @@ describe("repeat suppression", () => {
     expect(shouldWake(agent({ handled }), { kind: "arrived", units: ["u-2"] })).toBe(true);
   });
 
+  test("an event with no units has no dangling separator", () => {
+    // It is read by humans in the audit table and by the model in its own prompt.
+    expect(eventKey({ kind: "delegated" })).toBe("delegated");
+  });
+
   test("event keys ignore unit order", () => {
     expect(eventKey({ kind: "arrived", units: ["u-2", "u-1"] }))
       .toBe(eventKey({ kind: "arrived", units: ["u-1", "u-2"] }));

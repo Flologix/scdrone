@@ -69,7 +69,8 @@ async function main(): Promise<void> {
     pool,
     store,
     world,
-    runTurn: (agent, event) => runTurn(agent, event, { llm, execute, world }),
+    runTurn: (agent, event, history) =>
+      runTurn(agent, event, { llm, execute, world, history, nowMs: Date.now() }),
   });
 
   await registry.rehydrate();
@@ -107,6 +108,15 @@ async function main(): Promise<void> {
       body: {
         agents: registry.list().map((a) => ({
           id: a.id, units: a.units, objective: a.objective, state: a.state, notes: a.notes,
+          // The agent's own account of what it has done, newest last. Cheap to include
+          // and it is the first thing anyone asks for when an agent behaves oddly.
+          history: a.history.map((t) => ({
+            at: new Date(t.atMs).toISOString(),
+            woken_by: t.wokenBy,
+            orders: t.orderKeys,
+            state: t.state,
+            notes: t.notes,
+          })),
         })),
         ownership: registry.ownershipMap(),
       },

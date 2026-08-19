@@ -9,7 +9,7 @@ import {
   type AgentEvent, type AgentState, type Ownership, type UnitId, type WorldState,
 } from "@scdrone/commands";
 import type { Pool } from "pg";
-import type { AgentRecord, TurnResult } from "./agentLoop.js";
+import { HISTORY_TURNS, type AgentRecord, type TurnRecord, type TurnResult } from "./agentLoop.js";
 import * as defaultStore from "./store.js";
 
 export type LiveAgent = {
@@ -22,13 +22,16 @@ export type LiveAgent = {
   notes: string[];
   /** What the previous turn was woken by and what it ordered, for the repeat breaker. */
   lastTurn: { eventKey: string; orderKeys: string[] } | null;
+  /** Recent turns, oldest first. Given back to the agent so it can tell progress from
+   *  repetition, and persisted so the same record survives a restart. */
+  history: TurnRecord[];
 };
 
 export type RegistryDeps = {
   pool: Pool;
   store: typeof defaultStore;
   world: () => Promise<WorldState>;
-  runTurn: (agent: AgentRecord, event: AgentEvent) => Promise<TurnResult>;
+  runTurn: (agent: AgentRecord, event: AgentEvent, history: readonly TurnRecord[]) => Promise<TurnResult>;
 };
 
 export type DelegateResult =
@@ -84,7 +87,7 @@ export class AgentRegistry {
 
     this.#agents.set(agentId, {
       id: agentId, units: [...units], objective, state: "active", handled: new Set(),
-      notes: [], lastTurn: null,
+      notes: [], lastTurn: null, history: [],
     });
     this.#enqueue(agentId, { kind: "delegated" });
     return { ok: true, agentId };
@@ -157,9 +160,24 @@ export class AgentRegistry {
         continue;
       }
       this.#ownership = claimed.ownership;
+
+      // Restore what it remembers doing. A restart that handed a flying agent amnesia
+      // would have it re-derive the order it already issued — the runaway again, this
+      // time triggered by a deploy.
+      let history: TurnRecord[] = [];
+      try {
+        const stored = await this.#deps.store.loadRecentTurns(this.#deps.pool, row.id, HISTORY_TURNS);
+        history = stored.map((t) => ({
+          atMs: t.atMs, wokenBy: t.wokenBy, orderKeys: t.orderKeys,
+          state: t.state, notes: t.notes ?? "",
+        }));
+      } catch (err) {
+        console.error(`[commander] could not restore history for ${row.id}:`, err);
+      }
+
       this.#agents.set(row.id, {
         id: row.id, units: [...row.unitIds], objective: row.objective,
-        state: row.state, handled: new Set(), notes: [], lastTurn: null,
+        state: row.state, handled: new Set(), notes: [], lastTurn: null, history,
       });
     }
     // Deliberately no wake. §4.5 says agents resume from live telemetry, which means
@@ -201,6 +219,7 @@ export class AgentRegistry {
     const result = await this.#deps.runTurn(
       { id: agent.id, units: [...agent.units], objective: agent.objective },
       event,
+      agent.history,
     );
 
     // Re-read rather than reuse `agent`: release() or preempt() may have ended it while
@@ -237,6 +256,7 @@ export class AgentRegistry {
       await this.#deps.store.updateAgent(this.#deps.pool, agentId, {
         state: "error", detail: agent.notes.join(" ").slice(0, 500),
       });
+      await this.#recordTurn(agent, key, result, "error");
       return;
     }
 
@@ -255,5 +275,33 @@ export class AgentRegistry {
       state: result.state,
       detail: result.notes.join(" · ").slice(0, 500) || null,
     });
+    await this.#recordTurn(agent, key, result, result.state);
+  }
+
+  async #recordTurn(
+    agent: LiveAgent,
+    wokenBy: string,
+    result: TurnResult,
+    state: AgentState,
+  ): Promise<void> {
+    const record: TurnRecord = {
+      atMs: Date.now(),
+      wokenBy,
+      orderKeys: result.orderKeys,
+      state,
+      notes: result.notes.join(" · ").slice(0, 300),
+    };
+    agent.history.push(record);
+    // Bounded in memory; the table keeps the full run for anyone reading it later.
+    if (agent.history.length > HISTORY_TURNS) agent.history.splice(0, agent.history.length - HISTORY_TURNS);
+
+    try {
+      await this.#deps.store.insertTurn(this.#deps.pool, {
+        agentId: agent.id, wokenBy, orderKeys: result.orderKeys, state, notes: record.notes || null,
+      });
+    } catch (err) {
+      // Losing the audit row must not take the agent down with it.
+      console.error(`[commander] could not record turn for ${agent.id}:`, err);
+    }
   }
 }

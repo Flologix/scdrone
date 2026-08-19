@@ -148,6 +148,39 @@ describe("context", () => {
     expect(text.toLowerCase()).toContain("southern hemisphere");
   });
 
+  test("tells the model what it has already done", async () => {
+    // Without this the agent has no memory across turns. Given "move 80 m north of where
+    // you are now", it moved, the arrival woke it, it read the same objective against its
+    // new position and ordered another 80 m — five times, 493 m downrange, before a human
+    // intervened. History is what lets it recognise it already acted.
+    const llm = scripted([{ toolCalls: [], content: "ok" }]);
+    await runTurn(
+      agent,
+      { kind: "arrived", units: ["u-1"] },
+      {
+        llm, execute: fakeExec().execute as never, world: async () => world,
+        history: [
+          { atMs: world.nowMs - 30_000, wokenBy: "delegated", orderKeys: ['move:{"bearingDeg":0,"distanceM":80}'], state: "active", notes: "move → pass (dispatched)" },
+        ],
+        nowMs: world.nowMs,
+      },
+    );
+    const text = llm.calls[0]!.map((m) => ("content" in m ? m.content : "")).join("\n");
+    expect(text).toContain("already");
+    expect(text).toContain("distanceM");
+    expect(text).toMatch(/30 s ago|30s ago/);
+  });
+
+  test("says so explicitly when there is no history yet", async () => {
+    // Silence would read as "nothing has happened", which is true but easy to miss. A
+    // first turn should know it is the first turn.
+    const llm = scripted([{ toolCalls: [], content: "ok" }]);
+    await runTurn(agent, { kind: "delegated" },
+      { llm, execute: fakeExec().execute as never, world: async () => world, history: [], nowMs: world.nowMs });
+    const text = llm.calls[0]!.map((m) => ("content" in m ? m.content : "")).join("\n");
+    expect(text.toLowerCase()).toMatch(/no orders yet|not issued any/);
+  });
+
   test("forbids arithmetic expressions in arguments", async () => {
     // Also measured in Task 1: the model emitted `"lat": -35.36326 + 0.001`, which is not
     // valid JSON, so the tool call was silently dropped by the parser.

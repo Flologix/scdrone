@@ -53,6 +53,29 @@ CREATE TABLE agents (
 -- Only active agents hold units, so only they are rehydrated on restart.
 CREATE INDEX agents_active_idx ON agents (state) WHERE state = 'active';
 
+-- Every turn an agent takes, including the ones that decided to do nothing.
+--
+-- `orders` records what was *done*; this records what was *considered*. The difference is
+-- the interesting half: a turn that woke, looked, and correctly declined to act leaves no
+-- order behind, and without this row there is no evidence it happened at all. That makes
+-- this the table to mine when asking why an agent behaved the way it did, and the input
+-- to any later work on objectives or prompting.
+CREATE TABLE agent_turns (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id   UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  -- The event that woke it, as an event key: "arrived:u-1".
+  woken_by   TEXT NOT NULL,
+  -- Order signatures issued this turn. Empty when the agent chose not to act.
+  order_keys TEXT[] NOT NULL DEFAULT '{}',
+  -- State the turn concluded in: active, satisfied, error, ended.
+  state      TEXT NOT NULL,
+  -- The turn's own account of itself, shown to the operator.
+  notes      TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX agent_turns_agent_idx ON agent_turns (agent_id, created_at DESC);
+
 -- Two SITL copters, matching the default ArduPilot SITL sysids.
 INSERT INTO units (name, vehicle_class, tier, sysid) VALUES
   ('SITL-1', 'multicopter', 'waypoint', 1),

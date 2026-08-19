@@ -24,11 +24,37 @@ export type AgentRecord = {
   objective: string;
 };
 
+/**
+ * One past turn, as the agent will be reminded of it.
+ *
+ * This is the memory the loop had none of. Without it every turn starts blank, so an
+ * agent given a position-relative objective re-derives the same order forever — measured
+ * live: five identical "80 m north" orders and 493 m of travel before a human stopped it.
+ * It is also the record worth mining afterwards, because it captures the turns that
+ * decided to do *nothing*, which leave no trace in the order log.
+ */
+export type TurnRecord = {
+  atMs: number;
+  /** Event key that woke the turn: "arrived:u-1". */
+  wokenBy: string;
+  orderKeys: string[];
+  state: AgentState;
+  notes: string;
+};
+
+/** How many past turns the agent is reminded of. Enough to see a loop forming, few
+ *  enough that the prompt stays mostly about the present. */
+export const HISTORY_TURNS = 5;
+
 export type TurnDeps = {
   llm: LlmClient;
   /** Bound `executeOrder`, so the loop cannot reach MQTT any other way. */
   execute: (order: Order) => Promise<ExecuteResult>;
   world: () => Promise<WorldState>;
+  /** Most recent turns, oldest first. Omitted only by callers that have none. */
+  history?: readonly TurnRecord[];
+  /** Clock, injected so history ages are testable. */
+  nowMs?: number;
 };
 
 export type TurnResult = {
@@ -88,7 +114,30 @@ function navigationHint(world: WorldState, owned: readonly UnitId[]): string {
   ].join("\n");
 }
 
-function buildMessages(agent: AgentRecord, event: AgentEvent, world: WorldState): Message[] {
+/** What the agent has already done, so it can tell progress from repetition. */
+function describeHistory(history: readonly TurnRecord[], nowMs: number): string {
+  if (history.length === 0) {
+    return "You have not issued any orders yet — no orders yet this delegation.";
+  }
+  const lines = history.slice(-HISTORY_TURNS).map((t) => {
+    const ago = Math.max(0, Math.round((nowMs - t.atMs) / 1000));
+    const what = t.orderKeys.length > 0 ? t.orderKeys.join(", ") : "no order issued";
+    return `  ${ago} s ago · woken by ${t.wokenBy} · ${what}`;
+  });
+  return [
+    "What you have ALREADY done this delegation:",
+    ...lines,
+    "If an order below already achieved the objective, do not repeat it — say the objective is met.",
+  ].join("\n");
+}
+
+function buildMessages(
+  agent: AgentRecord,
+  event: AgentEvent,
+  world: WorldState,
+  history: readonly TurnRecord[],
+  nowMs: number,
+): Message[] {
   const system = [
     "You are a commander agent for a fleet of drones.",
     "",
@@ -99,6 +148,8 @@ function buildMessages(agent: AgentRecord, event: AgentEvent, world: WorldState)
     describeUnits(world, agent.units),
     "",
     navigationHint(world, agent.units),
+    "",
+    describeHistory(history, nowMs),
     "",
     `Your objective: ${agent.objective}`,
     "",
@@ -139,7 +190,10 @@ export async function runTurn(
 
   let turn;
   try {
-    turn = await deps.llm.complete(buildMessages(agent, event, world), commandTools());
+    turn = await deps.llm.complete(
+      buildMessages(agent, event, world, deps.history ?? [], deps.nowMs ?? Date.now()),
+      commandTools(),
+    );
   } catch (err) {
     // Parking beats retrying: a model that is down stays down, and a loop that keeps
     // trying burns a GPU while an operator sees nothing wrong.

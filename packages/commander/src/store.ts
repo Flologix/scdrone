@@ -55,3 +55,46 @@ export async function loadActiveAgents(pool: Pool): Promise<AgentRow[]> {
   );
   return rows.map(toAgentRow);
 }
+
+export type TurnRow = {
+  agentId: string;
+  wokenBy: string;
+  orderKeys: string[];
+  state: AgentState;
+  notes: string | null;
+};
+
+/**
+ * Record one turn, including turns that issued nothing.
+ *
+ * `orders` records what was done; this records what was considered. A turn that woke,
+ * looked and correctly declined to act leaves no order behind, so without this row there
+ * is no evidence it happened — which makes this the table to mine when asking why an
+ * agent behaved as it did.
+ */
+export async function insertTurn(pool: Pool, row: TurnRow): Promise<void> {
+  await pool.query(
+    `INSERT INTO agent_turns (agent_id, woken_by, order_keys, state, notes)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [row.agentId, row.wokenBy, row.orderKeys, row.state, row.notes],
+  );
+}
+
+export type StoredTurn = TurnRow & { atMs: number };
+
+/** Recent turns for one agent, oldest first — the order the prompt wants them in. */
+export async function loadRecentTurns(pool: Pool, agentId: string, limit: number): Promise<StoredTurn[]> {
+  const { rows } = await pool.query<{
+    woken_by: string; order_keys: string[]; state: AgentState; notes: string | null; created_at: Date;
+  }>(
+    `SELECT woken_by, order_keys, state, notes, created_at FROM agent_turns
+     WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    [agentId, limit],
+  );
+  return rows
+    .map((r) => ({
+      agentId, wokenBy: r.woken_by, orderKeys: r.order_keys,
+      state: r.state, notes: r.notes, atMs: r.created_at.getTime(),
+    }))
+    .reverse();
+}

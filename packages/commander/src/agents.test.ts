@@ -7,7 +7,7 @@ const world: WorldState = { nowMs: 1_000, units: [] };
 /** An in-memory stand-in for the store, so the registry is testable without Postgres. */
 function fakeStore() {
   const rows = new Map<string, { id: string; unitIds: string[]; objective: string; state: string; detail: string | null }>();
-  return {
+  const base = {
     rows,
     insertAgent: vi.fn(async (_pool: never, a: { id: string; unitIds: string[]; objective: string }) => {
       const row = { id: a.id, unitIds: a.unitIds, objective: a.objective, state: "active" as const, detail: null };
@@ -19,7 +19,14 @@ function fakeStore() {
       if (row) Object.assign(row, patch);
     }),
     loadActiveAgents: vi.fn(async () => [...rows.values()].filter((r) => r.state === "active")),
+    turns: [] as Array<{ agentId: string; wokenBy: string; orderKeys: string[]; state: string }>,
+    insertTurn: vi.fn(async function (this: never, _pool: never, row: never) {
+      (fake.turns as unknown[]).push(row);
+    }),
+    loadRecentTurns: vi.fn(async () => []),
   };
+  const fake = base;
+  return fake;
 }
 
 const deps = (over: Partial<RegistryDeps> = {}): RegistryDeps => ({
@@ -189,6 +196,31 @@ describe("rehydrate", () => {
     expect(store.updateAgent).toHaveBeenCalledWith({}, "a-1", expect.objectContaining({ state: "ended" }));
   });
 
+  test("restores the agent's turn history, so memory survives a restart", async () => {
+    // Otherwise a restart hands a flying agent total amnesia, and it re-derives the very
+    // order it already issued — the runaway, but now triggered by a deploy.
+    const store = fakeStore();
+    await store.insertAgent({} as never, { id: "a-1", unitIds: ["u-1"], objective: "hold" });
+    store.loadRecentTurns.mockResolvedValue([
+      { agentId: "a-1", wokenBy: "delegated", orderKeys: ['move:{"bearingDeg":0,"distanceM":80}'],
+        state: "active", notes: "move → pass", atMs: 1_000 },
+    ] as never);
+
+    const seen: Array<readonly unknown[]> = [];
+    const runTurn = vi.fn(async (_a: never, _e: never, history: readonly unknown[]) => {
+      seen.push([...history]);
+      return { state: "active" as const, ordersIssued: 0, notes: [], orderKeys: [] };
+    });
+
+    const r = new AgentRegistry(deps({ store: store as never, runTurn }));
+    await r.rehydrate();
+    await r.handleEvents([{ kind: "arrived", units: ["u-1"] }]);
+    await r.drain();
+
+    expect(seen[0]).toHaveLength(1);
+    expect((seen[0]![0] as { orderKeys: string[] }).orderKeys[0]).toContain("distanceM");
+  });
+
   test("rehydration does not immediately burn a turn", async () => {
     // Resuming from live telemetry means waiting for the next real event, not
     // re-deciding on startup with a world that has not changed.
@@ -265,6 +297,66 @@ describe("loop breaking", () => {
     await r.drain();
     if (!a.ok) return;
     expect(r.list().find((x) => x.id === a.agentId)!.state).toBe("satisfied");
+  });
+});
+
+describe("turn history", () => {
+  test("accumulates across turns and is given back to the agent", async () => {
+    // The memory the loop had none of. Without it an agent re-derives the same order
+    // from the same objective forever.
+    const seen: Array<readonly unknown[]> = [];
+    const runTurn = vi.fn(async (_a: never, _e: never, history: readonly unknown[]) => {
+      seen.push([...history]);
+      return { state: "active" as const, ordersIssued: 1, notes: ["move → pass"], orderKeys: [`move:${seen.length}`] };
+    });
+    const r = new AgentRegistry(deps({ runTurn }));
+    await r.delegate(["u-1"], "patrol");
+    await r.drain();
+    await r.handleEvents([{ kind: "arrived", units: ["u-1"] }]);
+    await r.drain();
+
+    expect(seen[0]).toHaveLength(0);           // first turn knows nothing
+    expect(seen[1]).toHaveLength(1);           // second turn sees the first
+    expect((seen[1]![0] as { orderKeys: string[] }).orderKeys).toEqual(["move:1"]);
+  });
+
+  test("persists every turn, including one that issued no order", async () => {
+    // The turns that decide to do nothing leave no trace in the order log, and they are
+    // exactly the ones worth reading later.
+    const store = fakeStore();
+    const runTurn = vi.fn(async () => ({
+      state: "satisfied" as const, ordersIssued: 0, notes: ["said: already there"], orderKeys: [],
+    }));
+    const r = new AgentRegistry(deps({ store: store as never, runTurn }));
+    await r.delegate(["u-1"], "hold");
+    await r.drain();
+    expect(store.insertTurn).toHaveBeenCalledTimes(1);
+    expect(store.turns[0]).toMatchObject({ wokenBy: "delegated", orderKeys: [], state: "satisfied" });
+  });
+
+  test("records the turn that trips the repeat breaker", async () => {
+    const store = fakeStore();
+    const runTurn = vi.fn(async () => ({
+      state: "active" as const, ordersIssued: 1, notes: ["move → pass"], orderKeys: ["move:same"],
+    }));
+    const r = new AgentRegistry(deps({ store: store as never, runTurn }));
+    await r.delegate(["u-1"], "loop");
+    await r.drain();
+    for (let i = 0; i < 3; i++) {
+      await r.handleEvents([{ kind: "arrived", units: ["u-1"] }]);
+      await r.drain();
+    }
+    expect(store.turns.some((t) => t.state === "error")).toBe(true);
+  });
+
+  test("a failed history write does not take the agent down", async () => {
+    const store = fakeStore();
+    store.insertTurn.mockRejectedValue(new Error("disk on fire") as never);
+    const r = new AgentRegistry(deps({ store: store as never }));
+    const a = await r.delegate(["u-1"], "hold");
+    await r.drain();
+    if (!a.ok) return;
+    expect(r.list().find((x) => x.id === a.agentId)!.state).toBe("active");
   });
 });
 

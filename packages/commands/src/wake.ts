@@ -49,9 +49,15 @@ const NEVER_REPEATED = new Set<AgentEvent["kind"]>(["revoked", "unit_lost", "del
 const unitsOf = (event: AgentEvent): readonly UnitId[] =>
   event.kind === "delegated" ? [] : event.units;
 
-/** Stable identity for an event, order-independent so `[u-2,u-1]` matches `[u-1,u-2]`. */
+/**
+ * Stable identity for an event, order-independent so `[u-2,u-1]` matches `[u-1,u-2]`.
+ *
+ * Reads cleanly because it does not stay inside the code: it goes into the agent's own
+ * prompt as "woken by …" and into the turn audit table.
+ */
 export function eventKey(event: AgentEvent): string {
-  return `${event.kind}:${[...unitsOf(event)].sort().join(",")}`;
+  const units = [...unitsOf(event)].sort();
+  return units.length > 0 ? `${event.kind}:${units.join(",")}` : event.kind;
 }
 
 export function shouldWake(agent: AgentSnapshot, event: AgentEvent): boolean {
