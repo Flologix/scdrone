@@ -87,6 +87,25 @@ describe("cross", () => {
   });
 });
 
+describe("signed zero", () => {
+  test("vec3 normalises -0 to 0", () => {
+    // JS arithmetic produces -0 readily (`-0 * 20`, `0 * -1`), and -0 is not
+    // Object.is-equal to 0 — so it silently fails strict comparisons while being
+    // invisible in any printed output.
+    const v = vec3(-0, -0 * 20, 0 * -1);
+    expect(Object.is(v.e, 0)).toBe(true);
+    expect(Object.is(v.n, 0)).toBe(true);
+    expect(Object.is(v.u, 0)).toBe(true);
+    expect(v).toEqual({ e: 0, n: 0, u: 0 });
+  });
+
+  test("normalising does not disturb ordinary values", () => {
+    for (const x of [1.5, -2.5, 1e-15, -1e300, 0.1 + 0.2, Math.PI]) {
+      expect(vec3(x, x, x).e).toBe(x);
+    }
+  });
+});
+
 describe("purity", () => {
   test("operations never mutate their inputs", () => {
     const a = v(1, 2, 3);
