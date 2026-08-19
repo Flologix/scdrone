@@ -28,6 +28,16 @@ const MODE_FOR_VERB: Partial<Record<Command["verb"], string>> = {
   halt: "BRAKE",
 };
 
+/**
+ * Delay between ARM and NAV_TAKEOFF. ArduPilot needs a moment to latch the armed state
+ * before it will accept a takeoff; sending both in the same tick reliably produces
+ * `COMMAND_ACK NAV_TAKEOFF → FAILED`. 450 ms is the value the predecessor project
+ * settled on after SITL testing (MQTT_SWARM_AFTER_ARM_MS).
+ */
+const AFTER_ARM_MS = Number(process.env.SCDRONE_AFTER_ARM_MS ?? 450);
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
 export async function dispatch(
   command: Command,
   targets: readonly UnitTarget[],
@@ -42,68 +52,86 @@ export async function dispatch(
     const unit = byId.get(t.unitId);
     if (!unit) throw new Error(`unregistered_unit: ${t.unitId} has no registry entry`);
 
-    const plan = payloadFor(command, t, unit, config);
+    const steps = stepsFor(command, t, unit, config);
     // A verb that neither moves the unit nor changes its mode (look_at on a
-    // waypoint-tier vehicle) has nothing to send. Not an error — just no traffic.
-    if (!plan) continue;
+    // waypoint-tier unit) has nothing to send. Not an error — just no traffic.
+    if (steps.length === 0) continue;
 
-    try {
-      await publisher.publishJson(plan.topic, plan.payload);
-      result.published.push({ unitId: t.unitId, topic: plan.topic });
-    } catch (err) {
-      result.failed.push({
-        unitId: t.unitId,
-        topic: plan.topic,
-        // One unreachable vehicle must not ground the rest of the group.
-        error: err instanceof Error ? err.message : String(err),
-      });
+    for (const [i, step] of steps.entries()) {
+      try {
+        await publisher.publishJson(step.topic, step.payload);
+        result.published.push({ unitId: t.unitId, topic: step.topic });
+      } catch (err) {
+        result.failed.push({
+          unitId: t.unitId,
+          topic: step.topic,
+          // One unreachable vehicle must not ground the rest of the group.
+          error: err instanceof Error ? err.message : String(err),
+        });
+        // Abandon this unit's remaining steps: a takeoff whose ARM never landed would
+        // only earn a FAILED ack from the vehicle.
+        break;
+      }
+      if (step.delayAfterMs && i < steps.length - 1) await sleep(step.delayAfterMs);
     }
   }
 
   return result;
 }
 
-function payloadFor(
+type Step = { topic: string; payload: Record<string, unknown>; delayAfterMs?: number };
+
+function stepsFor(
   command: Command,
   t: UnitTarget,
   unit: UnitRecord,
   config: DispatchConfig,
-): { topic: string; payload: Record<string, unknown> } | null {
+): Step[] {
   // ── Tier branch ──
   if (unit.tier.tier === "intent" && unit.tier.verbs.includes(command.verb)) {
     // Published as-is so the unit's own edge AI resolves it — no coordinates on the
-    // wire. `units` is dropped deliberately: the topic already addresses this aircraft,
-    // and forwarding the list would hand every airframe the internal ids of its peers.
+    // wire, and no ARM: its onboard autonomy owns the whole sequence. `units` is
+    // dropped deliberately, since the topic already addresses this aircraft and
+    // forwarding the list would hand every airframe the ids of its peers.
     // Destructure it away rather than assigning undefined — a spread with an
     // undefined-valued key still leaves that key present on the object; only
     // JSON.stringify (not e.g. this fake Publisher) would later drop it.
     const { units: _units, ...rest } = command;
-    return {
+    return [{
       topic: commandTopic(config.commandPrefix, unit.sysid, "intent"),
       payload: rest,
-    };
+    }];
   }
 
   const mode = MODE_FOR_VERB[command.verb];
   if (mode) {
-    return {
+    return [{
       topic: commandTopic(config.commandPrefix, unit.sysid, "mode"),
       payload: { mode },
-    };
+    }];
   }
 
   if (command.verb === "takeoff") {
-    return {
-      topic: commandTopic(config.commandPrefix, unit.sysid, "takeoff"),
-      payload: { alt_rel_m: t.altRelM ?? command.alt },
-    };
+    // ARM first. The bridge's takeoff handler waits for the armed flag but never sets
+    // it — sequencing that is the caller's job, and this is the caller.
+    return [
+      {
+        topic: commandTopic(config.commandPrefix, unit.sysid, "arm"),
+        payload: { arm: true },
+        delayAfterMs: AFTER_ARM_MS,
+      },
+      {
+        topic: commandTopic(config.commandPrefix, unit.sysid, "takeoff"),
+        payload: { alt_rel_m: t.altRelM ?? command.alt },
+      },
+    ];
   }
 
-  if (!t.at) return null;
+  if (!t.at) return [];
 
   const payload: Record<string, unknown> = { lat: t.at.lat, lng: t.at.lng };
   if (t.altRelM != null) payload.alt_rel_m = t.altRelM;
   if (t.facingDeg != null) payload.yaw_deg = t.facingDeg;
 
-  return { topic: commandTopic(config.commandPrefix, unit.sysid, "goto"), payload };
+  return [{ topic: commandTopic(config.commandPrefix, unit.sysid, "goto"), payload }];
 }

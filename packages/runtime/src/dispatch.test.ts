@@ -60,11 +60,13 @@ describe("waypoint tier", () => {
   });
 
   test("routes takeoff to the takeoff topic, not goto", async () => {
+    // Takeoff now arms first (see "takeoff arms first" below), so the takeoff message
+    // itself is the last one sent, not the first.
     const { pub, sent } = recorder();
     const cmd: Command = { verb: "takeoff", units: ["a"], alt: 20 };
     await dispatch(cmd, [target("a", 45, 20)], [wp("a", 1)], pub, CFG);
-    expect(sent[0]!.topic).toBe("gcs/commands/drone/1/takeoff");
-    expect(sent[0]!.payload).toMatchObject({ alt_rel_m: 20 });
+    expect(sent.at(-1)!.topic).toBe("gcs/commands/drone/1/takeoff");
+    expect(sent.at(-1)!.payload).toMatchObject({ alt_rel_m: 20 });
   });
 
   test("routes land to a mode change", async () => {
@@ -142,5 +144,65 @@ describe("results and failures", () => {
     await expect(dispatch(GOTO, [target("ghost", 45)], [wp("a", 1)], pub, CFG)).rejects.toThrow(
       /unregistered_unit: ghost/,
     );
+  });
+});
+
+describe("takeoff arms first", () => {
+  test("publishes ARM before TAKEOFF, in that order", async () => {
+    // ArduPilot will not climb while disarmed, and the bridge's takeoff handler only
+    // waits for the armed flag — it never sends ARM itself. Sequencing that is the
+    // caller's job, which is here.
+    const { pub, sent } = recorder();
+    const cmd: Command = { verb: "takeoff", units: ["a"], alt: 20 };
+    await dispatch(cmd, [target("a", 45, 20)], [wp("a", 1)], pub, CFG);
+    expect(sent.map((s) => s.topic)).toEqual([
+      "gcs/commands/drone/1/arm",
+      "gcs/commands/drone/1/takeoff",
+    ]);
+    expect(sent[0]!.payload).toMatchObject({ arm: true });
+    expect(sent[1]!.payload).toMatchObject({ alt_rel_m: 20 });
+  });
+
+  test("arms every unit in a multi-unit takeoff", async () => {
+    const { pub, sent } = recorder();
+    const cmd: Command = { verb: "takeoff", units: ["a", "b"], alt: 20 };
+    await dispatch(cmd, [target("a", 45, 20), target("b", 46, 20)], [wp("a", 1), wp("b", 2)], pub, CFG);
+    expect(sent.map((s) => s.topic)).toEqual([
+      "gcs/commands/drone/1/arm",
+      "gcs/commands/drone/1/takeoff",
+      "gcs/commands/drone/2/arm",
+      "gcs/commands/drone/2/takeoff",
+    ]);
+  });
+
+  test("no other verb publishes an arm", async () => {
+    for (const cmd of [
+      GOTO,
+      { verb: "land", units: ["a"] } as Command,
+      { verb: "halt", units: ["a"] } as Command,
+    ]) {
+      const { pub, sent } = recorder();
+      await dispatch(cmd, [target("a", 45)], [wp("a", 1)], pub, CFG);
+      expect(sent.some((s) => s.topic.endsWith("/arm"))).toBe(false);
+    }
+  });
+
+  test("a failed ARM is recorded and the takeoff is not attempted", async () => {
+    // Publishing a takeoff the vehicle cannot honour just produces a FAILED ack.
+    const { pub } = recorder({ failOn: "/arm" });
+    const cmd: Command = { verb: "takeoff", units: ["a"], alt: 20 };
+    const r = await dispatch(cmd, [target("a", 45, 20)], [wp("a", 1)], pub, CFG);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0]!.topic).toBe("gcs/commands/drone/1/arm");
+    expect(r.published).toHaveLength(0);
+  });
+
+  test("an intent-tier unit that accepts takeoff is not armed separately", async () => {
+    // Its onboard autonomy owns the whole sequence.
+    const { pub, sent } = recorder();
+    const cmd: Command = { verb: "takeoff", units: ["a"], alt: 20 };
+    await dispatch(cmd, [target("a", 45, 20)], [intent("a", 1, ["takeoff"])], pub, CFG);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.topic).toBe("gcs/commands/drone/1/intent");
   });
 });
