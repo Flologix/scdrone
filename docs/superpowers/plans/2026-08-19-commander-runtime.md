@@ -122,7 +122,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODEL=${SCDRONE_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
-PORT=${SCDRONE_LLM_PORT:-8000}
+PORT=${SCDRONE_LLM_PORT:-8009}
 
 exec .venv-vllm/bin/vllm serve "$MODEL" \
   --port "$PORT" \
@@ -143,8 +143,8 @@ chmod +x scripts/vllm-up.sh
 cd ~/Projects/scdrone
 nohup ./scripts/vllm-up.sh > /tmp/scdrone-vllm.log 2>&1 &
 # First run downloads ~5 GB of weights. Poll rather than guessing a sleep.
-timeout 1800 bash -c 'until curl -s -o /dev/null http://127.0.0.1:8000/v1/models; do sleep 10; done'
-curl -s http://127.0.0.1:8000/v1/models | head -20
+timeout 1800 bash -c 'until curl -s -o /dev/null http://127.0.0.1:8009/v1/models; do sleep 10; done'
+curl -s http://127.0.0.1:8009/v1/models | head -20
 ```
 Expected: JSON naming the model. If it OOMs, drop to `--max-model-len 4096`, then to a 3B AWQ, and **report which you settled on** — later tasks state the model in their env.
 
@@ -165,7 +165,7 @@ const tools = [
         lat: { type: "number" }, lng: { type: "number" },
       } } } },
 ];
-const r = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
+const r = await fetch("http://127.0.0.1:8009/v1/chat/completions", {
   method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
     model: process.env.SCDRONE_LLM_MODEL ?? "Qwen/Qwen2.5-7B-Instruct-AWQ",
@@ -197,7 +197,7 @@ SCDRONE_COMMANDER_TOKEN=dev-commander-token-change-me
 SCDRONE_COMMANDER_PORT=8710
 
 # Inference (OpenAI-compatible; vLLM in v1)
-SCDRONE_LLM_BASE_URL=http://127.0.0.1:8000/v1
+SCDRONE_LLM_BASE_URL=http://127.0.0.1:8009/v1
 SCDRONE_LLM_MODEL=Qwen/Qwen2.5-7B-Instruct-AWQ
 SCDRONE_LLM_TIMEOUT_MS=60000
 ```
@@ -1033,7 +1033,7 @@ A skeleton that starts, subscribes to telemetry, and answers `/health` — no ag
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
-    "start": "node --experimental-strip-types src/index.ts",
+    "start": "tsx src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc"
@@ -1045,6 +1045,7 @@ A skeleton that starts, subscribes to telemetry, and answers `/health` — no ag
   },
   "devDependencies": {
     "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
     "vitest": "^2.1.8"
   }
 }
@@ -1072,7 +1073,7 @@ const base = {
   SCDRONE_HOME_LAT: "-35.363262",
   SCDRONE_HOME_LNG: "149.165237",
   SCDRONE_COMMANDER_TOKEN: "secret",
-  SCDRONE_LLM_BASE_URL: "http://127.0.0.1:8000/v1",
+  SCDRONE_LLM_BASE_URL: "http://127.0.0.1:8009/v1",
   SCDRONE_LLM_MODEL: "Qwen/Qwen2.5-7B-Instruct-AWQ",
 };
 
@@ -1096,7 +1097,7 @@ describe("readCommanderConfig", () => {
 
   test("carries the llm settings", () => {
     const c = readCommanderConfig(base);
-    expect(c.llm.baseUrl).toBe("http://127.0.0.1:8000/v1");
+    expect(c.llm.baseUrl).toBe("http://127.0.0.1:8009/v1");
     expect(c.llm.model).toBe("Qwen/Qwen2.5-7B-Instruct-AWQ");
     expect(c.llm.timeoutMs).toBe(60_000);
   });
@@ -1458,7 +1459,7 @@ With docker and the bridge up plus SITL and the MAVProxy relay:
 ```bash
 cd ~/Projects/scdrone
 set -a; . ./apps/web/.env.local; set +a
-node --experimental-strip-types packages/commander/src/index.ts &
+./node_modules/.bin/tsx packages/commander/src/index.ts &
 sleep 4
 curl -s -H "Authorization: Bearer $SCDRONE_COMMANDER_TOKEN" http://127.0.0.1:8710/health
 curl -s -o /dev/null -w "unauthorized → %{http_code}\n" http://127.0.0.1:8710/health
@@ -1474,7 +1475,7 @@ if pgrep -f "packages/commander/src/index.ts" >/dev/null; then
   echo "  already running"
 else
   set -a; . ./apps/web/.env.local; set +a
-  nohup node --experimental-strip-types packages/commander/src/index.ts \
+  nohup ./node_modules/.bin/tsx packages/commander/src/index.ts \
     > /tmp/scdrone-commander.log 2>&1 &
   sleep 3
   echo "  started (log: /tmp/scdrone-commander.log)"
@@ -2998,7 +2999,7 @@ With docker, bridge, SITL, MAVProxy and vLLM up:
 ```bash
 cd ~/Projects/scdrone
 set -a; . ./apps/web/.env.local; set +a
-node --experimental-strip-types packages/commander/src/index.ts > /tmp/scdrone-commander.log 2>&1 &
+./node_modules/.bin/tsx packages/commander/src/index.ts > /tmp/scdrone-commander.log 2>&1 &
 sleep 5
 H="Authorization: Bearer $SCDRONE_COMMANDER_TOKEN"
 curl -s -H "$H" http://127.0.0.1:8710/health

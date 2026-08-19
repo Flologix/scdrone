@@ -21,6 +21,19 @@ else
   echo "  started (log: /tmp/scdrone-bridge.log)"
 fi
 
+echo "▶ commander"
+if pgrep -f "packages/commander/src/index.ts" >/dev/null; then
+  echo "  already running"
+else
+  set -a; . ./apps/web/.env.local; set +a
+  # tsx, not bare node: the workspace packages import siblings with a .js extension that
+  # resolves to .ts, which node's type stripping does not remap.
+  nohup ./node_modules/.bin/tsx packages/commander/src/index.ts \
+    > /tmp/scdrone-commander.log 2>&1 &
+  sleep 3
+  echo "  started (log: /tmp/scdrone-commander.log)"
+fi
+
 echo "▶ web"
 if pgrep -f "next dev -p 3210" >/dev/null; then
   echo "  already running"

@@ -13,7 +13,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODEL=${SCDRONE_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
-PORT=${SCDRONE_LLM_PORT:-8000}
+PORT=${SCDRONE_LLM_PORT:-8009}
+
+# The default HuggingFace cache on this machine (~/.cache/huggingface) is owned by root
+# from an earlier sudo run, so a download into it fails with EACCES. Use a user-owned
+# cache instead rather than chown-ing a system path out from under whatever created it.
+export HF_HOME=${HF_HOME:-$HOME/.cache/scdrone-hf}
 
 exec .venv-vllm/bin/vllm serve "$MODEL" \
   --port "$PORT" \
