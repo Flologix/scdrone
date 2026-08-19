@@ -43,9 +43,23 @@ async function main(): Promise<void> {
 
   const publisher = createPublisher(client);
 
-  // Unit records change rarely; re-reading them every tick would be a query per second
-  // for data that is effectively static.
+  // Unit records change rarely, so they are cached rather than re-read every tick — that
+  // would be a query per second for data that is effectively static. But "rarely" is not
+  // "never": a unit added to the registry while the commander is running was invisible to
+  // it until the next delegation or restart, which reads as a fleet that is mysteriously
+  // smaller than the map shows. Refreshed on a slow timer instead.
   let units: UnitRecord[] = await loadUnits(pool);
+  const UNIT_REFRESH_MS = 30_000;
+  const unitRefresh = setInterval(() => {
+    void loadUnits(pool)
+      .then((next) => {
+        if (next.length !== units.length) {
+          console.log(`[commander] unit registry changed: ${units.length} → ${next.length}`);
+        }
+        units = next;
+      })
+      .catch((err) => console.error("[commander] unit refresh failed:", err));
+  }, UNIT_REFRESH_MS);
   const world = async (): Promise<WorldState> => buildWorldState(units, cache, Date.now());
 
   // Where each unit was last successfully sent, so the arrival detector has a target.
@@ -170,6 +184,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     console.log("[commander] shutting down");
     clearInterval(tick);
+    clearInterval(unitRefresh);
     // Let in-flight turns finish, so no agent is killed between deciding and dispatching.
     await registry.drain();
     await server.close();
