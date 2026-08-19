@@ -125,11 +125,14 @@ describe("form_up", () => {
       targets[1]!.at!.lat, targets[1]!.at!.lng,
     );
     // Intent: fixed-wing is raised from the 20 m multicopter default to its 50 m floor.
-    // Asserted with tolerance rather than an exact `>= 50` boundary — the realized
-    // straight-line gap lands ~1 nanometre under nominal due to floating-point rounding
-    // in the chained trigonometry. Tolerance here is 0.5 micrometres: three orders of
-    // magnitude above the noise, and eleven below the 30 m difference being detected.
-    expect(gap).toBeCloseTo(VEHICLE_MIN_SPACING_M.fixed_wing, 6);
+    //
+    // Tolerance is 1 cm, which expresses that intent without pinning the test to a
+    // particular map projection. Slot placement is a local approximation, and valid
+    // methods disagree at the sub-millimetre level: a two-leg great-circle offset and a
+    // linear tangent plane differ by ~70 micrometres on a diagonal bearing (and not at
+    // all on cardinals). A tolerance tighter than that gap tests the projection, not the
+    // spacing floor. 1 cm still detects the 30 m difference it exists to catch, 3000x over.
+    expect(gap).toBeCloseTo(VEHICLE_MIN_SPACING_M.fixed_wing, 2);
     // And prove the floor actually applied rather than the default.
     expect(gap).toBeGreaterThan(DEFAULT_SPACING_M);
   });

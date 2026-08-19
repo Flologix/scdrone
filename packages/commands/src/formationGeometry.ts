@@ -7,7 +7,8 @@
 // faces; slots extend behind it. All shapes are generated in a north-facing local
 // frame (north = along-track, east = cross-track) and then rotated by bearing.
 
-import { offsetMeters } from "./geodesy.js";
+import { bodyToENU, frameAt, fromENU } from "./frame.js";
+import { formationOffsets } from "./formationOffsets.js";
 import type { FormationId } from "./formations.js";
 
 export const DEFAULT_SPACING_M = 20;
@@ -43,77 +44,13 @@ export function getFormationPositions(
   scatterSeed = 0,
 ): Array<[number, number]> {
   if (count <= 0) return [];
-  const s = spacingM;
-  const out: Array<[number, number]> = [];
 
-  const rad = (bearingDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-
-  /** Place a slot given along-track (north) and cross-track (east) offsets in the
-   *  formation's own frame, rotated into world frame by bearing. */
-  const place = (northM: number, eastM: number): [number, number] =>
-    offsetMeters(centerLat, centerLng, northM * cos - eastM * sin, northM * sin + eastM * cos);
-
-  switch (formation) {
-    case "column": {
-      for (let i = 0; i < count; i++) out.push(place(-i * s, 0));
-      return out;
-    }
-
-    case "sweep": {
-      for (let i = 0; i < count; i++) out.push(place(0, (i - (count - 1) / 2) * s));
-      return out;
-    }
-
-    case "v": {
-      out.push(place(0, 0));
-      for (let i = 1; i < count; i++) {
-        const row = Math.floor((i + 1) / 2);
-        const side = i % 2 === 1 ? -1 : 1;
-        out.push(place(-row * s, side * row * s * 0.8));
-      }
-      return out;
-    }
-
-    case "wedge": {
-      out.push(place(0, 0));
-      for (let i = 1; i < count; i++) {
-        const row = Math.floor((i + 1) / 2);
-        const side = i % 2 === 1 ? -1 : 1;
-        out.push(place(-row * s * 0.9, side * row * s * 0.6));
-      }
-      return out;
-    }
-
-    case "echelon_left": {
-      for (let i = 0; i < count; i++) out.push(place(-i * s * 0.7, -i * s * 0.7));
-      return out;
-    }
-
-    case "echelon_right": {
-      for (let i = 0; i < count; i++) out.push(place(-i * s * 0.7, i * s * 0.7));
-      return out;
-    }
-
-    case "square": {
-      const side = Math.ceil(Math.sqrt(count));
-      for (let i = 0; i < count; i++) {
-        const row = Math.floor(i / side);
-        const col = i % side;
-        out.push(place(-row * s + ((side - 1) * s) / 2, (col - (side - 1) / 2) * s));
-      }
-      return out;
-    }
-
-    case "scattered": {
-      // Golden-angle spiral with a seeded radius jitter. Deterministic in `scatterSeed`.
-      for (let i = 0; i < count; i++) {
-        const angle = ((scatterSeed + i * 137.5) % 360) * (Math.PI / 180);
-        const r = s * (0.5 + ((scatterSeed + i * 73) % 50) / 50);
-        out.push(place(Math.cos(angle) * r, Math.sin(angle) * r));
-      }
-      return out;
-    }
-  }
+  // 2D view of the 3D model: project the offsets into a frame at the formation centre
+  // and drop altitude. Retained because a lot of surface only wants ground positions,
+  // and because its tests are the regression net for the vector refactor.
+  const frame = frameAt({ lat: centerLat, lng: centerLng });
+  return formationOffsets(formation, count, spacingM, scatterSeed).map((body) => {
+    const g = fromENU(frame, bodyToENU(bearingDeg, body));
+    return [g.lat, g.lng] as [number, number];
+  });
 }

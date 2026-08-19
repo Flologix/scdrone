@@ -33,7 +33,8 @@ describe("normalizeFormationId", () => {
   test("resolves natural-language aliases", () => {
     const cases: Array<[string, FormationId]> = [
       ["line", "column"],
-      ["stack", "column"],
+      ["stacked", "stack"],
+      ["tower", "stack"],
       ["arrow", "v"],
       ["v formation", "v"],
       ["v-formation", "v"],

@@ -11,6 +11,7 @@ export const FORMATION_IDS = [
   "square",
   "echelon_left",
   "echelon_right",
+  "stack",
 ] as const;
 
 export type FormationId = (typeof FORMATION_IDS)[number];
@@ -25,6 +26,7 @@ export const FORMATION_LABELS: Record<FormationId, string> = {
   square: "Grid",
   echelon_left: "Diagonal left",
   echelon_right: "Diagonal right",
+  stack: "Stack",
 };
 
 /** Natural-language aliases → canonical id. Keys must be lowercase. */
@@ -32,11 +34,13 @@ const FORMATION_ALIASES: Record<string, FormationId> = {
   arrow: "v",
   arrowhead: "wedge",
   line: "column",
-  stack: "column",
   diamond: "square",
   grid: "square",
   "v-formation": "v",
   "v formation": "v",
+  stacked: "stack",
+  tower: "stack",
+  "vertical stack": "stack",
 };
 
 const CANONICAL = new Set<string>(FORMATION_IDS);
