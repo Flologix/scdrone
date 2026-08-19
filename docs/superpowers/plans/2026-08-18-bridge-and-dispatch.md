@@ -2004,6 +2004,13 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   // The workspace packages ship TypeScript sources, not built JS.
   transpilePackages: ["@scdrone/commands", "@scdrone/runtime"],
+  experimental: {
+    // Those packages' internal imports carry `.js` extensions that actually resolve to
+    // `.ts` files — required by `verbatimModuleSyntax`, and handled transparently by
+    // tsc's "bundler" resolution. Webpack's resolver does not do this even under
+    // transpilePackages, so without this alias the build fails on `./geodesy.js`.
+    extensionAlias: { ".js": [".ts", ".tsx", ".js"] },
+  },
 };
 
 export default config;
@@ -2224,8 +2231,17 @@ curl -s -X POST http://127.0.0.1:3210/api/command \
   -H 'Content-Type: application/json' \
   -d '{"tool":{"name":"takeoff","args":{"units":["<paste SITL-1 uuid>"],"alt":900}}}'
 ```
-Expected: HTTP 422, `"verdict":"violate"`, and a violation naming `alt_ceiling`.
-(Get the uuid from `docker compose exec -T postgres psql -U scdrone -d scdrone -t -c "SELECT id FROM units WHERE name='SITL-1'"`.)
+Expected: HTTP 422 and `"verdict":"violate"`.
+
+**With no SITL running the violation will be `unplannable: no_position`, not
+`alt_ceiling`** — and that is correct. `check()` runs `plan()` first, so a unit with no
+telemetry fails at planning before any envelope rule is evaluated. The effect is that
+you cannot command an aircraft you cannot see: if telemetry is dead the vehicle may be
+lost, crashed, or compromised, and refusing outright beats reasoning about its altitude.
+
+The `alt_ceiling` rule is exercised once telemetry is flowing — stage 2 of the SITL
+smoke test in Task 11 asserts it there, which is the only place it can be tested
+honestly end to end.
 
 Report both actual responses. Kill the dev server when done.
 
