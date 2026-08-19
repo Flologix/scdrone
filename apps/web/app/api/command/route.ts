@@ -4,8 +4,8 @@
 // log. There is exactly one of these, which is what makes a second execution pipeline
 // structurally impossible rather than merely discouraged.
 
-import { check, parseToolCall, type Command, type Order } from "@scdrone/commands";
-import { dispatch, getPool, orderLogRow, writeOrder } from "@scdrone/runtime";
+import { parseToolCall, type Command, type Order } from "@scdrone/commands";
+import { executeOrder, getPool } from "@scdrone/runtime";
 import { getRuntime } from "@/src/runtime";
 
 // Next.js reads these two exported names specifically. `runtime` is why the import
@@ -55,25 +55,21 @@ export async function POST(req: Request) {
     issuedAt: Date.now(),
   };
 
-  const verdict = check(order, rt.config.envelope, world);
-
-  let dispatched = false;
-  let result = null;
-  if (verdict.kind === "pass") {
-    result = await dispatch(command, verdict.targets, await rt.units(), rt.publisher, {
-      commandPrefix: rt.config.commandPrefix,
-    });
-    dispatched = result.published.length > 0;
-  }
-
-  const orderId = await writeOrder(getPool(rt.config.databaseUrl), orderLogRow(order, verdict, dispatched));
+  const result = await executeOrder(order, rt.config.envelope, world, {
+    pool: getPool(rt.config.databaseUrl),
+    publisher: rt.publisher,
+    units: await rt.units(),
+    commandPrefix: rt.config.commandPrefix,
+  });
+  const { verdict } = result;
 
   return json({
-    order_id: orderId,
+    order_id: result.orderId,
     verdict: verdict.kind,
     ...(verdict.kind === "violate" ? { violations: verdict.violations } : {}),
     ...(verdict.kind === "exceeds-authority" ? { reasons: verdict.reasons } : {}),
-    ...(result ? { published: result.published, failed: result.failed } : {}),
+    published: result.published,
+    failed: result.failed,
   }, verdict.kind === "pass" ? 200 : 422);
 }
 
