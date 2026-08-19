@@ -469,6 +469,12 @@ export function parseTelemetry(raw: string, receivedAt: number): TelemetrySample
 
   const battery = pick(o, "battery_percent", "batteryPct");
   const heading = pick(o, "heading_deg", "headingDeg");
+  // Normalise into [0, 360). The +360 correction is applied ONLY when the modulo is
+  // negative: doing it unconditionally routes every in-range value through a float
+  // add-then-subtract that does not round-trip — 91.4 comes back as 91.39999999999998,
+  // and 2368 of 3600 tenth-degree headings are altered that way.
+  const headingDeg =
+    heading == null ? null : heading % 360 < 0 ? (heading % 360) + 360 : heading % 360;
 
   return {
     lat,
@@ -476,7 +482,7 @@ export function parseTelemetry(raw: string, receivedAt: number): TelemetrySample
     altRelM: pick(o, "relative_alt_m", "altRelM"),
     altMslM: pick(o, "altitude", "altMslM"),
     speedMps: pick(o, "speed_m_s", "speedMps"),
-    headingDeg: heading == null ? null : ((heading % 360) + 360) % 360,
+    headingDeg,
     // A percentage outside 0-100 is a sensor fault, not a reading. Null beats a
     // number the safety envelope would then act on.
     batteryPct: battery != null && battery >= 0 && battery <= 100 ? battery : null,
