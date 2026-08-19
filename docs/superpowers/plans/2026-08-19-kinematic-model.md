@@ -820,14 +820,27 @@ describe("closing pairs", () => {
     expect(r.distanceM).toBeCloseTo(0, 6);
   });
 
-  test("perpendicular tracks predict a real miss distance", () => {
-    // A heads east from the origin; B heads north from 100 m east, 100 m south.
+  test("crossing tracks that intersect predict a collision", () => {
+    // A runs east from the origin; B runs north from 100 m east, 100 m south. Both
+    // reach (100, 0, 0) at t = 10 — the tracks genuinely intersect, so the miss
+    // distance is zero. This is a different failure mode from a head-on: neither unit
+    // ever sees the other closing along its own track.
     const a = { p: vec3(0, 0, 0), v: vec3(10, 0, 0) };
     const b = { p: vec3(100, -100, 0), v: vec3(0, 10, 0) };
     const r = closestApproach(a, b);
-    expect(r.tSeconds).toBeGreaterThan(0);
-    expect(r.distanceM).toBeGreaterThan(0);
-    expect(r.distanceM).toBeLessThan(150);
+    expect(r.tSeconds).toBeCloseTo(10, 6);
+    expect(r.distanceM).toBeCloseTo(0, 6);
+  });
+
+  test("crossing tracks that miss predict the real miss distance", () => {
+    // The same geometry with B's start shifted 20 m east, so the tracks no longer
+    // intersect. Closest approach is 14.14 m at t = 11 — close enough to matter, far
+    // enough that present separation (156 m) tells you nothing about it.
+    const a = { p: vec3(0, 0, 0), v: vec3(10, 0, 0) };
+    const b = { p: vec3(120, -100, 0), v: vec3(0, 10, 0) };
+    const r = closestApproach(a, b);
+    expect(r.tSeconds).toBeCloseTo(11, 6);
+    expect(r.distanceM).toBeCloseTo(14.142, 3);
   });
 
   test("the predicted miss is never larger than the current separation when closing", () => {
@@ -955,7 +968,7 @@ export function closestApproach(
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/cpa.test.ts`
-Expected: PASS — 12 tests.
+Expected: PASS — 12 tests. (Report the actual count; earlier tasks were each off by one.)
 
 - [ ] **Step 5: Commit**
 
