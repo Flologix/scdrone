@@ -7,6 +7,7 @@
 import { parseToolCall, type Command, type Order } from "@scdrone/commands";
 import { executeOrder, getPool } from "@scdrone/runtime";
 import { getRuntime } from "@/src/runtime";
+import { preempt } from "@/src/commander";
 
 // Next.js reads these two exported names specifically. `runtime` is why the import
 // above is aliased to `getRuntime` — the route segment config owns that identifier.
@@ -44,6 +45,16 @@ export async function POST(req: Request) {
     // often a language model that can correct itself from it.
     return json({ error: "bad_tool_call", detail: String(err instanceof Error ? err.message : err) }, 400);
   }
+
+  // §4.1 — the pilot always preempts. Ownership is released before the order goes out, so
+  // there is no window in which an agent and the pilot both believe they command the unit.
+  //
+  // Deliberately before the envelope check, and therefore **even when the order is
+  // refused**: it is the pilot's intent to take control that revokes, not the order's
+  // success. Revoking only on `pass` would leave a refused order looking like a takeover
+  // while the agent kept flying the aircraft, which is exactly the ambiguity "no
+  // negotiation" exists to remove.
+  await preempt(command.units);
 
   const rt = await getRuntime();
   const world = await rt.world();

@@ -256,6 +256,12 @@ exists. It may continue short-handed or declare the objective unachievable and r
 Ending a working three-unit task because the pilot borrowed one aircraft is heavier than the
 situation warrants.
 
+Revocation happens on the pilot's *intent*, before the envelope is consulted, so an order
+the envelope goes on to refuse still takes the units back. Verified live: a pilot `halt`
+that came back `violate` released the unit anyway and woke the agent. The alternative —
+revoking only on `pass` — would let a refused order look like a takeover while the agent
+kept commanding the aircraft, which is the ambiguity "no negotiation" exists to remove.
+
 ### 4.2 Event-driven wake
 
 Agents run only when something happens to their units. Between events they cost zero tokens.
