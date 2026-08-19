@@ -34,6 +34,17 @@ else
   echo "  started (log: /tmp/scdrone-commander.log)"
 fi
 
+echo "▶ vLLM (agent model)"
+if pgrep -f "vllm serve" >/dev/null; then
+  echo "  already running"
+elif [ ! -x .venv-vllm/bin/vllm ]; then
+  echo "  skipped — no .venv-vllm; agents will not be able to think."
+  echo "  see scripts/vllm-up.sh to set it up."
+else
+  nohup ./scripts/vllm-up.sh > /tmp/scdrone-vllm.log 2>&1 &
+  echo "  starting (log: /tmp/scdrone-vllm.log) — first run downloads ~5 GB"
+fi
+
 echo "▶ web"
 if pgrep -f "next dev -p 3210" >/dev/null; then
   echo "  already running"
@@ -44,13 +55,7 @@ else
 fi
 
 echo
-echo "ready → http://127.0.0.1:3210/api/command"
+echo "ready → http://127.0.0.1:3210"
 echo
-echo "SITL — MAVProxy relay is REQUIRED. The bridge never requests telemetry"
-echo "streams, so ArduPilot will not send position data without a GCS asking:"
-echo
-echo "  arducopter --model quad --sysid 1 --uartA udpclient:127.0.0.1:14551 \\"
-echo "    --defaults \$ARDUPILOT/Tools/autotest/default_params/copter.parm"
-echo "  mavproxy.py --master=udpin:0.0.0.0:14551 --out=udp:127.0.0.1:14550"
-echo
-echo "or simply:  sim_vehicle.py -v ArduCopter --out=udp:127.0.0.1:14550"
+echo "next:  ./scripts/sitl-up.sh     # simulated aircraft + the MAVProxy relay"
+echo "       node scripts/commander-smoke.mjs   # six-stage acceptance test"
