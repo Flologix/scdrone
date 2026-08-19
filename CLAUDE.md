@@ -27,10 +27,10 @@ scdrone is a clean-room rebuild of `~/Projects/FLAI_GCS_Version`. That project s
 | 1 — `packages/commands` | ✅ pure core: vocabulary, geometry, `plan()`, envelope, deconfliction |
 | 2 — bridge + dispatch | ✅ a `curl` flies a SITL drone end to end |
 | 3 — kinematic model | ✅ 3D position + velocity, CPA prediction, `stack` formation |
-| 4 — map + renderer | 📝 **plan written, not executed** — `2026-08-19-map-renderer.md`, start at Task 1 |
+| 4 — map + renderer | ✅ RTS map: marquee select, control groups, right-click move, ghost preview, VANTA chrome |
 | 5 — commander runtime | not planned yet |
 
-Work happens on branch `feat/commands-package`. 318 tests.
+Work happens on branch `feat/commands-package`. 355 tests.
 
 ## Development
 
@@ -85,11 +85,29 @@ Three rules govern the type:
 
 `plan(command, world) → UnitTarget[]` is pure and lives in `commands`. `dispatch(targets)` does I/O and lives in `runtime`. That split is why the browser can draw a ghost preview with the *identical* function the server uses to dispatch.
 
+### Map interaction
+
+The RTS gesture map takes both of MapLibre's drag buttons, so `dragPan` is disabled and
+pan is rebound to the middle button. Wheel zoom and arrow-key pan are MapLibre's own
+defaults, untouched.
+
+```
+left-drag   marquee select      right-click   move (goto)
+left-click  select unit         middle-drag   pan
+shift+left  extend selection    wheel         zoom
+1-9         recall group        ctrl+1-9      assign group
+```
+
+**The overlay canvas is `pointer-events: none`.** It sits on top of the map, so without
+that it swallows every event — MapLibre loses its gestures and the selection handlers,
+which attach to the map's own canvas container, never fire. The layer draws; it does not
+listen.
+
 ### Kinematic conventions
 
 - `Vec3 = {e, n, u}` — metres, East-North-Up, right-handed. `vec3()` normalises signed zero (`-0` breaks `Object.is` comparisons invisibly).
 - Frames anchor **per-operation at the group centroid**. The linearisation is under 5 cm at formation scale, under 0.5 m at 5 km — both pinned by tests.
-- MAVLink reports **NED**. The flip to ENU (`u = -down`) happens exactly once, in `runtime/telemetry.ts`.
+- MAVLink reports **NED**. The flip to ENU (`u = -down`) happens exactly once, in `commands/telemetry.ts`.
 - **Velocity is an input to planning, never an output.** ArduPilot's GOTO commands position only, so `UnitTarget` stays positional.
 - Predicted conflicts **warn, they do not block**. Straight-line extrapolation over turning aircraft produces false positives; the signal earns veto power by being right first.
 
