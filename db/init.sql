@@ -27,10 +27,31 @@ CREATE TABLE orders (
   violations   JSONB NOT NULL DEFAULT '[]',
   targets      JSONB NOT NULL DEFAULT '[]',
   dispatched   BOOLEAN NOT NULL DEFAULT false,
+  -- The approval queue. Null for orders that never needed approval; 'pending' the moment
+  -- an order comes back exceeds-authority. The audit log IS the queue, so an approval
+  -- cannot happen without being recorded.
+  approval     TEXT CHECK (approval IN ('pending','approved','refused')),
   issued_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX orders_issued_at_idx ON orders (issued_at DESC);
+CREATE INDEX orders_pending_approval_idx ON orders (issued_at DESC) WHERE approval = 'pending';
+
+-- Delegations. `unit_ids` is the fleet the agent owns; ownership is exclusive and is
+-- re-claimed from these rows when the commander restarts.
+CREATE TABLE agents (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  unit_ids   UUID[] NOT NULL,
+  objective  TEXT NOT NULL,
+  state      TEXT NOT NULL CHECK (state IN ('active','satisfied','error','ended')),
+  -- Why it ended or errored, shown to the operator. Null while active.
+  detail     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Only active agents hold units, so only they are rehydrated on restart.
+CREATE INDEX agents_active_idx ON agents (state) WHERE state = 'active';
 
 -- Two SITL copters, matching the default ArduPilot SITL sysids.
 INSERT INTO units (name, vehicle_class, tier, sysid) VALUES
