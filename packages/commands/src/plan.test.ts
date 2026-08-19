@@ -234,3 +234,45 @@ describe("purity", () => {
     expect(plan(cmd, world)).toEqual(plan(cmd, world));
   });
 });
+
+describe("form_up in three dimensions", () => {
+  test("a level formation leaves altitude unchanged", () => {
+    const targets = plan(
+      { verb: "form_up", units: ["a", "b", "c"], shape: "wedge", at: DEST },
+      world,
+    );
+    for (const t of targets) expect(t.altRelM).toBeNull();
+  });
+
+  test("stack assigns every unit an explicit altitude, including the base layer", () => {
+    // Units sit at altRelM 10 in the fixture and the multicopter spacing is 20 m, so
+    // the layers land at 10 / 30 / 50. The base unit gets an explicit 10 rather than
+    // null — a vertical formation commands the whole stack, not just the upper layers.
+    const targets = plan(
+      { verb: "form_up", units: ["a", "b", "c"], shape: "stack", at: DEST },
+      world,
+    );
+    expect(targets.every((t) => t.altRelM !== null)).toBe(true);
+    expect(targets.map((t) => t.altRelM!).sort((x, y) => x - y)).toEqual([10, 30, 50]);
+  });
+
+  test("stack puts every unit on the same ground position", () => {
+    const targets = plan(
+      { verb: "form_up", units: ["a", "b", "c"], shape: "stack", at: DEST },
+      world,
+    );
+    for (const t of targets) {
+      expect(distanceMeters(t.at!.lat, t.at!.lng, DEST.lat, DEST.lng)).toBeLessThan(1);
+    }
+  });
+
+  test("every unit gets a distinct layer — no two share an altitude", () => {
+    // Guards the failure mode where slots are keyed by ground position: a stack puts
+    // them all on one lat/lng, so keying that way would collapse them onto one layer.
+    const targets = plan(
+      { verb: "form_up", units: ["a", "b", "c"], shape: "stack", at: DEST },
+      world,
+    );
+    expect(new Set(targets.map((t) => t.altRelM)).size).toBe(3);
+  });
+});

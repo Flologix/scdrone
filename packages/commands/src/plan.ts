@@ -9,9 +9,11 @@
 //     using the identical code the server will use to dispatch.
 
 import type { Command, UnitTarget } from "./command.js";
-import { clampSpacingForVehicle, DEFAULT_SPACING_M, getFormationPositions } from "./formationGeometry.js";
+import { clampSpacingForVehicle, DEFAULT_SPACING_M } from "./formationGeometry.js";
+import { formationOffsets } from "./formationOffsets.js";
+import { bodyToENU, frameAt, fromENU } from "./frame.js";
 import { getBearing, movePoint } from "./geodesy.js";
-import { assignNearestSlots } from "./slots.js";
+import { assignSlotIndices } from "./slots.js";
 import type { LatLng } from "./types.js";
 import { centroidOf, unitsById, type Unit, type WorldState } from "./world.js";
 
@@ -65,25 +67,43 @@ export function plan(command: Command, world: WorldState): UnitTarget[] {
       });
       const from = centroidOf(positioned.map((p) => ({ lat: p.lat, lng: p.lng })));
       const center = command.at ?? from;
-      // Bearing is derived, never supplied: the formation faces the way it is travelling,
-      // or north when forming up in place.
+      // Bearing is derived, never supplied: the formation faces the way it is
+      // travelling, or north when forming up in place.
       const facing = command.at ? getBearing(from.lat, from.lng, command.at.lat, command.at.lng) : 0;
-      const slots = getFormationPositions(
-        center.lat,
-        center.lng,
-        command.shape,
-        units.length,
-        facing,
-        spacingFor(units),
-        // Seeded from the unit count so "scattered" is stable for a given group size
-        // without reading a clock or a random source.
-        units.length,
-      ).map(([lat, lng]) => ({ lat, lng }));
-      const assigned = assignNearestSlots(positioned, slots);
-      const byId = new Map(assigned.map((a) => [a.id, a]));
-      return units.map((u) => {
-        const a = byId.get(u.id)!;
-        return { unitId: u.id, at: { lat: a.lat, lng: a.lng }, altRelM: null, facingDeg: facing };
+
+      // Build the shape in the body frame, rotate it by the heading, and anchor it at
+      // the formation centre. Altitude falls out of the same maths — a formation with a
+      // vertical component needs no special handling here.
+      const frame = frameAt({ lat: center.lat, lng: center.lng, altM: 0 });
+      const slots = formationOffsets(command.shape, units.length, spacingFor(units), units.length)
+        .map((body) => fromENU(frame, bodyToENU(facing, body)));
+
+      // Assign by INDEX, not by matching ground positions. A vertical formation puts
+      // several slots on the same lat/lng — `stack` puts all of them there — so keying
+      // slots by their ground position would collapse them into one.
+      const idx = assignSlotIndices(
+        positioned,
+        slots.map((g) => ({ lat: g.lat, lng: g.lng })),
+      );
+
+      // Whether this shape has any vertical extent at all. Decided once for the whole
+      // formation: a level shape leaves altitude untouched, a vertical one commands
+      // every unit explicitly — including the one whose offset happens to be zero.
+      const hasVertical = slots.some((g) => g.altM !== 0);
+
+      return units.map((u, i) => {
+        const j = idx[i]!;
+        // A unit with no slot keeps its current position (more units than slots).
+        const slot = j >= 0 ? slots[j]! : null;
+        const p = positioned[i]!;
+        return {
+          unitId: u.id,
+          at: slot ? { lat: slot.lat, lng: slot.lng } : { lat: p.lat, lng: p.lng },
+          // Layers are measured from the group's current altitude, so a stack climbs
+          // above where the units already are rather than from the ground.
+          altRelM: hasVertical && slot ? u.altRelM + slot.altM : null,
+          facingDeg: facing,
+        };
       });
     }
 
