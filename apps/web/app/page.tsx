@@ -5,6 +5,7 @@ import type { Map as MlMap } from "maplibre-gl";
 import { MapView } from "@/src/map/MapView";
 import { UnitLayer } from "@/src/map/UnitLayer";
 import { useSelection } from "@/src/map/useSelection";
+import { useGhosts, type PendingCommand } from "@/src/map/useGhosts";
 import { buildGoto, postCommand, type UnitIdMap } from "@/src/map/issueCommand";
 import { useWorld } from "@/src/world/useWorld";
 
@@ -17,6 +18,7 @@ export default function Home() {
   const { store, roster, connected } = useWorld();
   const { selected, marquee, onProject } = useSelection(map);
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
+  const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
 
   const onReady = useCallback((m: MlMap) => setMap(m), []);
@@ -33,6 +35,7 @@ export default function Home() {
       .catch(() => setLastVerdict({ verdict: "error", detail: "could not load unit registry" }));
   }, []);
 
+  const ghosts = useGhosts(store, selected, idBySysid, pending);
   const selectedSysids = useMemo(() => [...selected], [selected]);
 
   const send = useCallback(async (build: () => ReturnType<typeof buildGoto>) => {
@@ -44,10 +47,17 @@ export default function Home() {
     }
   }, []);
 
-  // Right-click commits a move to wherever the operator pointed.
+  // Hover previews the move; right-click commits it.
   useEffect(() => {
     if (!map) return;
     const host = map.getCanvasContainer();
+
+    const hover = (e: MouseEvent) => {
+      if (selected.size === 0) { setPending(null); return; }
+      const r = host.getBoundingClientRect();
+      const ll = map.unproject([e.clientX - r.left, e.clientY - r.top]);
+      setPending({ kind: "goto", at: { lat: ll.lat, lng: ll.lng } });
+    };
 
     const commit = (e: MouseEvent) => {
       e.preventDefault();
@@ -57,8 +67,12 @@ export default function Home() {
       void send(() => buildGoto(selectedSysids, idBySysid, { lat: ll.lat, lng: ll.lng }));
     };
 
+    host.addEventListener("mousemove", hover);
     host.addEventListener("contextmenu", commit);
-    return () => host.removeEventListener("contextmenu", commit);
+    return () => {
+      host.removeEventListener("mousemove", hover);
+      host.removeEventListener("contextmenu", commit);
+    };
   }, [map, selected, selectedSysids, idBySysid, send]);
 
   return (
@@ -70,7 +84,7 @@ export default function Home() {
             store={store}
             selected={selected}
             marquee={marquee}
-            ghosts={[]}
+            ghosts={ghosts}
             onProject={onProject}
           />
         ) : null}
