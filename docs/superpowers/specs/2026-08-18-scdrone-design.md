@@ -72,6 +72,7 @@ An npm workspace, so the runtime and web app share types without a publish step:
 scdrone/
   packages/
     commands/        # command vocabulary, geometry, envelope, deconfliction. Zero deps.
+    runtime/         # I/O layer: MQTT, telemetry cache, unit registry, dispatch, verify
     bridge/          # MAVLink ↔ MQTT (ported)
     commander/       # agent runtime process
   apps/
