@@ -1402,6 +1402,15 @@ describe("intent tier", () => {
     expect(sent[0]!.payload).not.toHaveProperty("alt_rel_m");
   });
 
+  test("does not leak the unit list to the vehicle", async () => {
+    // The topic already addresses this aircraft, and scdrone's internal UUIDs mean
+    // nothing to it. Including `units` would hand every airframe the ids of its peers.
+    const { pub, sent } = recorder();
+    const multi: Command = { verb: "goto", units: ["a", "b", "c"], at: { lat: 45, lng: -75 } };
+    await dispatch(multi, [target("a", 45)], [intent("a", 1, ["goto"])], pub, CFG);
+    expect(sent[0]!.payload).not.toHaveProperty("units");
+  });
+
   test("falls back to resolved waypoints when the unit does not accept the verb", async () => {
     const { pub, sent } = recorder();
     await dispatch(GOTO, [target("a", 45)], [intent("a", 1, ["orbit"])], pub, CFG);
@@ -1520,9 +1529,13 @@ function payloadFor(
 ): { topic: string; payload: Record<string, unknown> } | null {
   // ── Tier branch ──
   if (unit.tier.tier === "intent" && unit.tier.verbs.includes(command.verb)) {
+    // Published as-is so the unit's own edge AI resolves it — no coordinates on the
+    // wire. `units` is dropped deliberately: the topic already addresses this aircraft,
+    // and forwarding the list would hand every airframe the internal ids of its peers.
+    // JSON.stringify omits keys whose value is undefined, so this removes the field.
     return {
       topic: commandTopic(config.commandPrefix, unit.sysid, "intent"),
-      payload: { ...command, units: undefined, verb: command.verb },
+      payload: { ...command, units: undefined },
     };
   }
 
@@ -1554,7 +1567,7 @@ function payloadFor(
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `cd ~/Projects/scdrone/packages/runtime && npx vitest run src/dispatch.test.ts`
-Expected: PASS — 13 tests.
+Expected: PASS — 14 tests.
 
 - [ ] **Step 5: Commit**
 
@@ -1727,12 +1740,12 @@ export { orderLogRow, writeOrder, type OrderRow } from "./orders.js";
 - [ ] **Step 4: Run the full runtime suite**
 
 Run: `cd ~/Projects/scdrone/packages/runtime && npx vitest run`
-Expected: PASS — 65 tests (11 telemetry + 7 config + 8 registry + 9 cache + 6 snapshot + 6 mqtt + 13 dispatch + 5 orders).
+Expected: PASS — 66 tests (11 telemetry + 7 config + 8 registry + 9 cache + 6 snapshot + 6 mqtt + 14 dispatch + 5 orders).
 
 - [ ] **Step 5: Verify types and the whole workspace**
 
 Run: `cd ~/Projects/scdrone && npm run typecheck && npm test`
-Expected: typecheck exits 0; suite reports 154 (commands) + 65 (runtime) = **219 tests passing**.
+Expected: typecheck exits 0; suite reports 154 (commands) + 66 (runtime) = **220 tests passing**.
 
 - [ ] **Step 6: Commit**
 
@@ -2414,7 +2427,7 @@ git commit -m "test: SITL end-to-end smoke test and dev launcher"
 
 ## Done criteria
 
-- [ ] `npm test` passes: 154 (commands) + 65 (runtime) = **219 tests**, 0 failures
+- [ ] `npm test` passes: 154 (commands) + 66 (runtime) = **220 tests**, 0 failures
 - [ ] `npm run typecheck` exits 0 across all workspaces
 - [ ] `docker compose up -d` brings up Postgres with both tables and two seeded units
 - [ ] The bridge starts, connects to the broker, and subscribes to the four command topics
