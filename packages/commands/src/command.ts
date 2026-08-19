@@ -14,10 +14,11 @@
 //      removed.
 
 import type { FormationId } from "./formations.js";
-import type { AgentId, LatLng, Meters, OrderId, UnitId } from "./types.js";
+import type { AgentId, Bearing, LatLng, Meters, OrderId, UnitId } from "./types.js";
 
 export const VERBS = [
   "goto",
+  "move",
   "form_up",
   "takeoff",
   "land",
@@ -38,6 +39,17 @@ export function isVerb(s: string): s is Verb {
 export type Command =
   /** Fly to a point, preserving current relative arrangement. */
   | { verb: "goto"; units: readonly UnitId[]; at: LatLng; alt?: Meters }
+  /**
+   * Move a distance along a bearing from where the group is now, preserving arrangement.
+   *
+   * This is `goto` expressed symbolically, and it exists because of Rule 2. A language
+   * model asked for "80 m north" cannot reliably produce the resulting latitude — measured
+   * against a 7B, it emitted 10 m regardless of the distance asked for and got the
+   * hemisphere sign wrong half the time. Bearing and distance are lifted straight out of
+   * the objective with no arithmetic, and `plan()` does the geodesy it already does
+   * correctly. The mouse still uses `goto`; it has a real coordinate to give.
+   */
+  | { verb: "move"; units: readonly UnitId[]; bearingDeg: Bearing; distanceM: Meters; alt?: Meters }
   /** Snap into a formation — at `at` if given, otherwise in place at the centroid. */
   | { verb: "form_up"; units: readonly UnitId[]; shape: FormationId; at?: LatLng }
   | { verb: "takeoff"; units: readonly UnitId[]; alt: Meters }

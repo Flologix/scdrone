@@ -3,6 +3,7 @@ import { VERBS, isVerb, unitsOf, type Command } from "./command.js";
 
 const sample: Record<string, Command> = {
   goto: { verb: "goto", units: ["a", "b"], at: { lat: 45, lng: -75 } },
+  move: { verb: "move", units: ["a", "b"], bearingDeg: 0, distanceM: 80 },
   form_up: { verb: "form_up", units: ["a"], shape: "wedge" },
   takeoff: { verb: "takeoff", units: ["a"], alt: 20 },
   land: { verb: "land", units: ["a"] },
@@ -13,9 +14,13 @@ const sample: Record<string, Command> = {
 };
 
 describe("VERBS", () => {
-  test("has exactly the eight verbs in the spec", () => {
+  test("has exactly the nine verbs in the spec", () => {
+    // `move` joined the original eight in Plan 5, after measuring that a language model
+    // cannot compute a destination coordinate: asked for 80 m north it emitted 10 m, and
+    // it got the hemisphere sign wrong about half the time. `move` lets it state a
+    // bearing and a distance instead, and plan() does the geodesy.
     expect([...VERBS].sort()).toEqual(
-      ["follow", "form_up", "goto", "halt", "land", "look_at", "orbit", "takeoff"],
+      ["follow", "form_up", "goto", "halt", "land", "look_at", "move", "orbit", "takeoff"],
     );
   });
 

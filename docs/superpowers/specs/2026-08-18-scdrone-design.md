@@ -125,6 +125,27 @@ is no field for one. Geometry correctness is enforced by the type system, not by
 a unit-class default. Both were parameters on FLAI's nine-parameter `move_swarm`; every deleted
 parameter is a deleted hallucination surface.
 
+**A ninth verb, and the refinement Rule 2 needed (Plan 5 amendment).** Rule 2 claims "a model
+cannot emit a coordinate because no field accepts one." That was not true of `goto`, whose `at`
+is a `LatLng` — and measurement showed it mattered. Asked through the agent loop for 80 m north,
+Qwen2.5-7B-AWQ emitted a destination 10 m away; asked for 200 m it emitted 10 m *south*. It
+produced the same ~10 m offset for every distance requested and got the hemisphere sign wrong in
+half the trials. Small models cannot do this arithmetic, and a wrong-direction order is perfectly
+legal, so the envelope never catches it.
+
+The fix is this section's own principle applied properly. `move` takes `bearing_deg` and
+`distance_m` — both lifted straight out of the objective with no arithmetic — and `plan()`
+computes the destination with the geodesy it already had. Re-measured across the same four
+objectives: **0% error on all of them.**
+
+Bearing is a parameter here and that does not contradict Rule 3, which forbids parameters whose
+correct value is *computable from the others*. On `form_up`, bearing is derived from
+centroid→target, so exposing it invites a facing that contradicts the movement. On `move` there is
+no target to derive anything from: the bearing **is** the order. Withholding it is exactly what
+forced the model to invent a latitude instead.
+
+`goto` stays, unchanged, for the mouse — a right-click has a real coordinate to give.
+
 ### 3.3 Provenance envelope
 
 ```ts

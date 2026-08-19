@@ -60,6 +60,25 @@ export function plan(command: Command, world: WorldState): UnitTarget[] {
       }));
     }
 
+    case "move": {
+      // The same rigid translation as goto, but the destination is derived from a bearing
+      // and a distance rather than supplied as a coordinate. Rule 2 in practice: the
+      // caller states intent, this computes geometry.
+      const positions = units.map(requirePosition);
+      const from = centroidOf(positions);
+      const [toLat, toLng] = movePoint(from.lat, from.lng, command.bearingDeg, command.distanceM);
+      const dLat = toLat - from.lat;
+      const dLng = toLng - from.lng;
+      return units.map((u, i) => ({
+        unitId: u.id,
+        at: { lat: positions[i]!.lat + dLat, lng: positions[i]!.lng + dLng },
+        altRelM: command.alt ?? null,
+        // Face the direction of travel. A zero-distance move has no direction, so leave
+        // the heading alone rather than snapping it to due north.
+        facingDeg: command.distanceM > 0 ? command.bearingDeg : null,
+      }));
+    }
+
     case "form_up": {
       const positioned = units.map((u) => {
         const p = requirePosition(u);

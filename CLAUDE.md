@@ -73,13 +73,13 @@ apps/
 
 ### One command vocabulary
 
-Eight verbs — `goto`, `form_up`, `takeoff`, `land`, `halt`, `orbit`, `follow`, `look_at`. Both the mouse and the LLM emit the same `Command` values into the same executor. There is exactly one execution path (`POST /api/command` → check → dispatch → log), which is what makes a second pipeline structurally impossible rather than merely discouraged. The predecessor accumulated four.
+Nine verbs — `goto`, `move`, `form_up`, `takeoff`, `land`, `halt`, `orbit`, `follow`, `look_at`. Both the mouse and the LLM emit the same `Command` values into the same executor. There is exactly one execution path (`POST /api/command` → check → dispatch → log), which is what makes a second pipeline structurally impossible rather than merely discouraged. The predecessor accumulated four.
 
 Three rules govern the type:
 
 - **Every command names its units explicitly.** No ambient "current selection", so a gesture and a tool call are indistinguishable downstream.
 - **Commands carry symbols, never computed geometry.** `form_up` carries `shape: "wedge"`; the planner computes slots. A model cannot emit a coordinate because no field accepts one.
-- **Derived values are not parameters.** No `bearing_deg`, no `spacing_m` — both are computed. Every removed parameter is a removed hallucination surface.
+- **Derived values are not parameters.** No `spacing_m`, and no `bearing_deg` on `form_up` — both are computed. Every removed parameter is a removed hallucination surface. `move` is the exception that proves it: there the bearing is the order, not a derived value, and withholding it forced a 7B to invent latitudes it measurably could not compute (spec §3.2 amendment).
 
 ### Pure / impure split
 

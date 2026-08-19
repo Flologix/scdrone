@@ -61,7 +61,7 @@ const tool = (
   },
 });
 
-/** The complete tool payload sent to the model. Eight entries, always. */
+/** The complete tool payload sent to the model. One entry per verb, always. */
 export function commandTools(): ToolSchema[] {
   return [
     tool(
@@ -73,6 +73,19 @@ export function commandTools(): ToolSchema[] {
         alt: { type: "number", description: "Altitude above home in metres. Omit to keep the current altitude." },
       },
       ["lat", "lng"],
+    ),
+    tool(
+      "move",
+      "Move units along a bearing from where they are now, keeping their arrangement. Prefer this over goto for relative movement like \"80 m north\": do not compute coordinates yourself.",
+      {
+        bearing_deg: {
+          type: "number",
+          description: "Travel direction: 0 = north, 90 = east, 180 = south, 270 = west.",
+        },
+        distance_m: { type: "number", description: "Distance to travel in metres. Zero or greater." },
+        alt: { type: "number", description: "Altitude above home in metres. Omit to keep the current altitude." },
+      },
+      ["bearing_deg", "distance_m"],
     ),
     tool(
       "form_up",
@@ -143,6 +156,25 @@ export function parseToolCall(name: string, args: Record<string, unknown>): Comm
       return alt == null
         ? { verb: "goto", units: unitIds, at }
         : { verb: "goto", units: unitIds, at, alt };
+    }
+
+    case "move": {
+      const bearing = num(args.bearing_deg);
+      if (bearing == null) throw new Error("missing_bearing_deg: `bearing_deg` must be a number");
+      const distance = num(args.distance_m);
+      // Negative distance is refused rather than reinterpreted: bearing already carries
+      // direction, so a negative distance means the caller is confused about one or the
+      // other, and guessing which would fly the aircraft somewhere nobody asked for.
+      if (distance == null || distance < 0) {
+        throw new Error("missing_distance_m: `distance_m` must be a number of metres, zero or greater");
+      }
+      // Accept any bearing and normalise: 450 is 90, -90 is 270. Cheap to allow, and a
+      // refusal here would cost a whole turn to correct.
+      const bearingDeg = ((bearing % 360) + 360) % 360;
+      const alt = num(args.alt);
+      return alt == null
+        ? { verb: "move", units: unitIds, bearingDeg, distanceM: distance }
+        : { verb: "move", units: unitIds, bearingDeg, distanceM: distance, alt };
     }
 
     case "form_up": {

@@ -18,12 +18,30 @@ describe("commandTools", () => {
     }
   });
 
-  test("no tool exposes bearing or spacing — both are derived, not chosen", () => {
+  test("no tool exposes spacing — it is always derived from vehicle class", () => {
     for (const t of tools) {
-      const props = Object.keys(t.function.parameters.properties);
-      expect(props).not.toContain("bearing_deg");
-      expect(props).not.toContain("spacing_m");
+      expect(Object.keys(t.function.parameters.properties)).not.toContain("spacing_m");
     }
+  });
+
+  test("form_up does not expose bearing — there it is derived from centroid to target", () => {
+    // Rule 3. Exposing it would let a model state a facing that contradicts the movement
+    // it just ordered, and nothing downstream could tell which one it meant.
+    const formUp = tools.find((t) => t.function.name === "form_up")!;
+    expect(Object.keys(formUp.function.parameters.properties)).not.toContain("bearing_deg");
+  });
+
+  test("move exposes bearing, because there it is the intent rather than a derived value", () => {
+    // The refinement Rule 3 needed. "Go 80 m north" has no target to derive a bearing
+    // from — the bearing IS the order. Withholding it is what forced the model to emit a
+    // latitude instead, which it measurably cannot compute.
+    const move = tools.find((t) => t.function.name === "move")!;
+    const props = Object.keys(move.function.parameters.properties);
+    expect(props).toContain("bearing_deg");
+    expect(props).toContain("distance_m");
+    // And it still must not accept a coordinate: that is the surface being removed.
+    expect(props).not.toContain("lat");
+    expect(props).not.toContain("lng");
   });
 
   test("form_up constrains shape to the formation catalogue", () => {
@@ -43,9 +61,16 @@ describe("commandTools", () => {
     }
   });
 
-  test("the whole schema payload stays small enough for a 4B context", () => {
-    // FLAI's registry consumed ~84% of a small model's prompt. Eight tools must not.
-    expect(JSON.stringify(tools).length).toBeLessThan(4_500);
+  test("the whole schema payload stays a small fraction of the context window", () => {
+    // FLAI's registry consumed ~84% of a small model's prompt, which is the failure this
+    // guards against. Stated as a budget rather than a magic number so it keeps its
+    // meaning as the vocabulary grows: the served model runs an 8192-token window, and at
+    // roughly four characters per token the payload must stay under a fifth of it.
+    const CONTEXT_TOKENS = 8_192;
+    const CHARS_PER_TOKEN = 4;
+    const BUDGET_FRACTION = 0.2;
+    const limit = CONTEXT_TOKENS * CHARS_PER_TOKEN * BUDGET_FRACTION;
+    expect(JSON.stringify(tools).length).toBeLessThan(limit);
   });
 });
 
@@ -100,6 +125,7 @@ describe("parseToolCall", () => {
   test("round-trips every verb the schema advertises", () => {
     const args: Record<string, Record<string, unknown>> = {
       goto: { units: ["a"], lat: 45, lng: -75 },
+      move: { units: ["a"], bearing_deg: 0, distance_m: 80 },
       form_up: { units: ["a"], shape: "wedge" },
       takeoff: { units: ["a"], alt: 20 },
       land: { units: ["a"] },
