@@ -759,6 +759,15 @@ Expected: **all 19 existing `formationGeometry` tests still pass unchanged**, pl
 
 If any `formationGeometry` test now fails, the refactor changed 2D behaviour — STOP and report which one and by how much. Do not edit that test file.
 
+**Also expect one failure OUTSIDE that file**, in `plan.test.ts`'s fixed-wing spacing
+test. Its tolerance was `toBeCloseTo(50, 6)` — 0.5 µm — which pins the test to a specific
+projection rather than to its intent. The old path placed slots with two sequential
+great-circle legs; the new one uses a linear tangent plane. Both are valid local
+approximations and they agree exactly on cardinal bearings, but differ by ~70 µm on a
+diagonal. Relax that assertion to `toBeCloseTo(VEHICLE_MIN_SPACING_M.fixed_wing, 2)` —
+1 cm — which still detects the 30 m difference it exists to catch, 3000x over, and update
+its comment to explain why a tighter bound would be testing the projection.
+
 Then run `npx tsc --noEmit` — expected clean (the `stack` case now exists).
 
 - [ ] **Step 7: Commit**
