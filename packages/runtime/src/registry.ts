@@ -55,3 +55,76 @@ export async function loadUnits(pool: Pool): Promise<UnitRecord[]> {
   );
   return rows.map(rowToUnitRecord);
 }
+
+// ── fleet management ────────────────────────────────────────────────────────
+//
+// Adding an aircraft used to mean editing db/init.sql and recreating the database, which
+// is fine for a simulator and not fine for anyone with a real drone.
+
+export type NewUnit = {
+  name: string;
+  sysid: number;
+  vehicleClass: VehicleClass;
+  tier?: "waypoint" | "intent";
+};
+
+export class UnitConflict extends Error {
+  constructor(public readonly field: "name" | "sysid", message: string) {
+    super(message);
+    this.name = "UnitConflict";
+  }
+}
+
+/** Postgres unique-violation. Turned into a message an operator can act on. */
+function asConflict(err: unknown, u: { name: string; sysid: number }): never {
+  const e = err as { code?: string; constraint?: string; detail?: string };
+  if (e?.code === "23505") {
+    if (e.constraint?.includes("sysid") || e.detail?.includes("sysid")) {
+      throw new UnitConflict("sysid", `MAVLink sysid ${u.sysid} is already used by another aircraft`);
+    }
+    throw new UnitConflict("name", `an aircraft named "${u.name}" already exists`);
+  }
+  if (e?.code === "23514") {
+    throw new UnitConflict("sysid", `sysid must be between 1 and 255, got ${u.sysid}`);
+  }
+  throw err;
+}
+
+export async function insertUnit(pool: Pool, unit: NewUnit): Promise<UnitRecord> {
+  try {
+    const { rows } = await pool.query<UnitRow>(
+      `INSERT INTO units (name, vehicle_class, tier, sysid) VALUES ($1, $2, $3, $4)
+       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid`,
+      [unit.name.trim(), unit.vehicleClass, unit.tier ?? "waypoint", unit.sysid],
+    );
+    return rowToUnitRecord(rows[0]!);
+  } catch (err) {
+    return asConflict(err, unit);
+  }
+}
+
+export async function updateUnit(
+  pool: Pool,
+  id: string,
+  patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass },
+): Promise<UnitRecord | null> {
+  try {
+    const { rows } = await pool.query<UnitRow>(
+      `UPDATE units SET
+         name          = COALESCE($2, name),
+         sysid         = COALESCE($3, sysid),
+         vehicle_class = COALESCE($4, vehicle_class)
+       WHERE id = $1
+       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid`,
+      [id, patch.name?.trim() ?? null, patch.sysid ?? null, patch.vehicleClass ?? null],
+    );
+    return rows[0] ? rowToUnitRecord(rows[0]) : null;
+  } catch (err) {
+    return asConflict(err, { name: patch.name ?? "", sysid: patch.sysid ?? 0 });
+  }
+}
+
+export async function deleteUnit(pool: Pool, id: string): Promise<boolean> {
+  const { rowCount } = await pool.query(`DELETE FROM units WHERE id = $1`, [id]);
+  return (rowCount ?? 0) > 0;
+}

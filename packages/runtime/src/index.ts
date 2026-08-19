@@ -12,9 +12,14 @@ export { TelemetryCache } from "./telemetryCache.js";
 export { buildWorldState, DEFAULT_STALE_MS } from "./worldSnapshot.js";
 export {
   commandTopic,
+  deleteUnit,
+  insertUnit,
   loadUnits,
   rowToUnitRecord,
   telemetryTopic,
+  UnitConflict,
+  updateUnit,
+  type NewUnit,
   type UnitRecord,
   type UnitRow,
 } from "./registry.js";

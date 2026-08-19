@@ -20,8 +20,18 @@ export function Roster({ roster, selected, onSelect }: RosterProps) {
     // Positioned by the left rail in page.tsx, not by itself, so the agent panel can sit
     // directly beneath it without two components racing to own the same corner.
     <div className="panel" style={{ position: "static", width: 232 }}>
-      <div className="label" style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
-        Units · {roster.length}
+      <div
+        className="label"
+        style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}
+      >
+        <span>Units · {roster.length}</span>
+        <a
+          href="/fleet"
+          style={{ color: "var(--muted)", textDecoration: "none", borderBottom: "1px solid var(--line-strong)" }}
+          title="Add or remove aircraft, and see how to connect them"
+        >
+          Fleet
+        </a>
       </div>
       {roster.length === 0 ? (
         <div style={{ padding: "10px", color: "var(--dim)", fontFamily: "var(--mono)", fontSize: 11 }}>

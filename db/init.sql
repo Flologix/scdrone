@@ -11,8 +11,10 @@ CREATE TABLE units (
                 CHECK (tier IN ('waypoint','intent')),
   -- Verbs an 'intent' unit accepts directly. Empty for 'waypoint' units.
   intent_verbs  TEXT[] NOT NULL DEFAULT '{}',
-  -- MAVLink system id. The bridge addresses vehicles by this.
-  sysid         INTEGER NOT NULL,
+  -- MAVLink system id. The bridge addresses vehicles by this, so it must be unique:
+  -- two rows sharing one would both receive that aircraft's telemetry, and commands for
+  -- either would fly the same machine. Range is MAVLink's own, 1-255.
+  sysid         INTEGER NOT NULL UNIQUE CHECK (sysid BETWEEN 1 AND 255),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
