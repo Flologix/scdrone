@@ -101,6 +101,15 @@ describe("intent tier", () => {
     expect(sent[0]!.payload).not.toHaveProperty("alt_rel_m");
   });
 
+  test("does not leak the unit list to the vehicle", async () => {
+    // The topic already addresses this aircraft, and scdrone's internal UUIDs mean
+    // nothing to it. Including `units` would hand every airframe the ids of its peers.
+    const { pub, sent } = recorder();
+    const multi: Command = { verb: "goto", units: ["a", "b", "c"], at: { lat: 45, lng: -75 } };
+    await dispatch(multi, [target("a", 45)], [intent("a", 1, ["goto"])], pub, CFG);
+    expect(sent[0]!.payload).not.toHaveProperty("units");
+  });
+
   test("falls back to resolved waypoints when the unit does not accept the verb", async () => {
     const { pub, sent } = recorder();
     await dispatch(GOTO, [target("a", 45)], [intent("a", 1, ["orbit"])], pub, CFG);

@@ -71,10 +71,16 @@ function payloadFor(
 ): { topic: string; payload: Record<string, unknown> } | null {
   // ── Tier branch ──
   if (unit.tier.tier === "intent" && unit.tier.verbs.includes(command.verb)) {
-    // Published as-is: the unit's own edge AI resolves it. No coordinates on the wire.
+    // Published as-is so the unit's own edge AI resolves it — no coordinates on the
+    // wire. `units` is dropped deliberately: the topic already addresses this aircraft,
+    // and forwarding the list would hand every airframe the internal ids of its peers.
+    // Destructure it away rather than assigning undefined — a spread with an
+    // undefined-valued key still leaves that key present on the object; only
+    // JSON.stringify (not e.g. this fake Publisher) would later drop it.
+    const { units: _units, ...rest } = command;
     return {
       topic: commandTopic(config.commandPrefix, unit.sysid, "intent"),
-      payload: { ...command },
+      payload: rest,
     };
   }
 
