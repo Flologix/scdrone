@@ -61,6 +61,13 @@ export function shouldWake(agent: AgentSnapshot, event: AgentEvent): boolean {
 
   if (event.kind === "delegated") return true;
 
+  // Revocation is exempt from the ownership filter, and must be: by the time the agent
+  // is told, the units are already gone — that is what makes it news rather than an
+  // observation. Testing ownership here would suppress precisely the event the agent
+  // most needs. Routing a revocation to the right agent is the registry's job, and it
+  // knows because it just took the units away.
+  if (event.kind === "revoked") return true;
+
   const owned = new Set(agent.units);
   const touchesOwned = unitsOf(event).some((u) => owned.has(u));
   if (!touchesOwned) return false;

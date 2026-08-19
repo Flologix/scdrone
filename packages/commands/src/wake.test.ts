@@ -83,6 +83,14 @@ describe("revocation", () => {
     expect(shouldWake(agent(), { kind: "revoked", units: ["u-1"] })).toBe(true);
   });
 
+  test("wakes even though the units are already gone from its fleet", () => {
+    // The real preemption sequence: ownership is released first, so by the time the
+    // agent is woken it no longer lists the revoked unit. An ownership test here would
+    // suppress exactly the event that matters.
+    const shortHanded = agent({ units: ["u-1"] });
+    expect(shouldWake(shortHanded, { kind: "revoked", units: ["u-2"] })).toBe(true);
+  });
+
   test("revocation is never suppressed as a repeat", () => {
     // Losing a second unit matters even if losing the first already woke it.
     const handled = new Set([eventKey({ kind: "revoked", units: ["u-1"] })]);
