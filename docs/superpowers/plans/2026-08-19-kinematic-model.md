@@ -449,7 +449,7 @@ export function bodyToENU(yawDeg: number, body: Vec3): Vec3 {
 - [ ] **Step 4: Run the test to verify it passes**
 
 Run: `cd ~/Projects/scdrone/packages/commands && npx vitest run src/frame.test.ts`
-Expected: PASS — 17 tests.
+Expected: PASS — 19 tests.
 
 - [ ] **Step 5: Commit**
 
