@@ -107,13 +107,25 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
   }
 
   // Spacing only constrains commands that actually place units somewhere.
+  //
+  // Measured in three dimensions. A vertical stack sits on one ground position with
+  // tens of metres between layers: a check that only measured ground distance would
+  // read that as zero separation and refuse a formation that is nowhere near itself.
+  //
+  // A target whose altitude is null means "leave it unchanged", so the effective
+  // altitude is whatever the unit is at now — resolvable exactly, because check() has
+  // the world snapshot.
+  const currentAlt = new Map(world.units.map((u) => [u.id, u.altRelM]));
   const placed = targets.filter((t) => t.at != null);
   const threshold = envelope.minSpacingM - SPACING_SLACK_M;
   for (let i = 0; i < placed.length; i++) {
     for (let j = i + 1; j < placed.length; j++) {
       const a = placed[i]!;
       const b = placed[j]!;
-      const d = distanceMeters(a.at!.lat, a.at!.lng, b.at!.lat, b.at!.lng);
+      const ground = distanceMeters(a.at!.lat, a.at!.lng, b.at!.lat, b.at!.lng);
+      const altA = a.altRelM ?? currentAlt.get(a.unitId) ?? 0;
+      const altB = b.altRelM ?? currentAlt.get(b.unitId) ?? 0;
+      const d = Math.hypot(ground, altA - altB);
       if (d < threshold) {
         violations.push({
           rule: "min_spacing",

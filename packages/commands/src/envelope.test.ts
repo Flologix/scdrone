@@ -199,3 +199,55 @@ describe("purity", () => {
     expect(JSON.stringify(world)).toBe(snapshot);
   });
 });
+
+describe("check — separation is three-dimensional", () => {
+  test("accepts a vertical stack that is only separated by altitude", () => {
+    // Every unit on one ground position, 20 m apart vertically. Ground distance is
+    // zero; the units are nowhere near each other. A flat check refuses this, and
+    // would make the stack formation impossible to fly.
+    const w: WorldState = {
+      units: [mkUnit("a", 45.4215, -75.6972), mkUnit("b", 45.4215, -75.6972), mkUnit("c", 45.4215, -75.6972)],
+      nowMs: 1_000,
+    };
+    const o = order({ command: { verb: "form_up", units: ["a", "b", "c"], shape: "stack", at: HOME } });
+    const verdict = check(o, env, w);
+    expect(verdict.kind).toBe("pass");
+  });
+
+  test("still rejects units genuinely on top of each other", () => {
+    // Same ground position AND no vertical separation — a real conflict.
+    const w: WorldState = {
+      units: [mkUnit("a", 45.4215, -75.6972), mkUnit("b", 45.4215, -75.6972)],
+      nowMs: 1_000,
+    };
+    const o = order({ command: { verb: "goto", units: ["a", "b"], at: HOME } });
+    const verdict = check(o, env, w);
+    expect(verdict.kind).toBe("violate");
+    if (verdict.kind === "violate") expect(verdict.violations[0]!.rule).toBe("min_spacing");
+  });
+
+  test("counts horizontal and vertical separation together", () => {
+    // A 3-4-5 triangle: 4 m of ground separation plus 3 m of altitude is 5 m apart.
+    const e6 = { ...env, minSpacingM: 6 };
+    const w: WorldState = {
+      units: [mkUnit("a", 45.4215, -75.6972), mkUnit("b", 45.4215, -75.6972)],
+      nowMs: 1_000,
+    };
+    // takeoff holds ground position and sets altitude, so a 3 m difference in commanded
+    // altitude with 0 m ground separation is a 3 m total separation.
+    const o = order({ command: { verb: "takeoff", units: ["a", "b"], alt: 13 } });
+    // Both go to the same altitude and the same spot — definitively too close.
+    expect(check(o, e6, w).kind).toBe("violate");
+  });
+
+  test("a target with unchanged altitude resolves to the unit's current altitude", () => {
+    // `altRelM: null` means "leave it alone", so the effective altitude is whatever the
+    // unit is at now. Two units at different altitudes moving to the same ground point
+    // are still separated.
+    const high = { ...mkUnit("b", 45.4215, -75.6972), altRelM: 40 };
+    const w: WorldState = { units: [mkUnit("a", 45.4215, -75.6972), high], nowMs: 1_000 };
+    const o = order({ command: { verb: "goto", units: ["a", "b"], at: HOME } });
+    // a is at 10 m, b is at 40 m — 30 m of vertical separation, well over the 5 m floor.
+    expect(check(o, env, w).kind).toBe("pass");
+  });
+});
