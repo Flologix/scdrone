@@ -1021,6 +1021,10 @@ function onMavlinkTelemetryPacket(mq, packet) {
     v.lastRelativeAltM = data.relativeAlt != null ? data.relativeAlt / 1000 : null;
     const vx = data.vx != null ? data.vx / 100 : 0;
     const vy = data.vy != null ? data.vy / 100 : 0;
+    /** scdrone: keep the velocity vector, not just its magnitude. MAVLink reports NED
+     *  in cm/s; publish it in that frame and let the consumer convert. */
+    const vz = data.vz != null ? data.vz / 100 : 0;
+    v.lastVelNed = { n: vx, e: vy, d: vz };
     const lastSpeed = Math.hypot(vx, vy);
     /** Fallback only: VFR_HUD provides true compass yaw. Use velocity-derived course only if we've never received heading. */
     if (v.lastHeadingDeg == null && lastSpeed > 0.25) {
@@ -1047,6 +1051,11 @@ function onMavlinkTelemetryPacket(mq, packet) {
       payload.relative_alt_m = Number(v.lastRelativeAltM.toFixed(2));
     }
     if (v.lastSpeed != null && !Number.isNaN(v.lastSpeed)) payload.speed_m_s = Number(v.lastSpeed.toFixed(2));
+    if (v.lastVelNed) {
+      payload.vel_n_m_s = Number(v.lastVelNed.n.toFixed(2));
+      payload.vel_e_m_s = Number(v.lastVelNed.e.toFixed(2));
+      payload.vel_d_m_s = Number(v.lastVelNed.d.toFixed(2));
+    }
     if (v.lastHeadingDeg != null && Number.isFinite(v.lastHeadingDeg)) {
       payload.heading_deg = Number(v.lastHeadingDeg.toFixed(1));
     }
