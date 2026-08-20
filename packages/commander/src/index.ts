@@ -10,7 +10,7 @@
 
 import {
   TelemetryCache, buildWorldState, connect, createPublisher, executeOrder, getPool,
-  loadUnits, parseTelemetry, type UnitRecord,
+  loadSiteEnvelope, loadUnits, parseTelemetry, type UnitRecord,
 } from "@scdrone/runtime";
 import type { LatLng, Order, UnitId, WorldState } from "@scdrone/commands";
 import { runTurn } from "./agentLoop.js";
@@ -65,8 +65,12 @@ async function main(): Promise<void> {
   // Where each unit was last successfully sent, so the arrival detector has a target.
   const targets = new Map<UnitId, LatLng>();
 
+  // Read per-order, so an operator moving the geofence does not need a restart here
+  // either — and so the commander and the web app can never disagree about the limits.
+  const envelope = () => loadSiteEnvelope(pool, config.runtime.envelope);
+
   const execute = async (order: Order) => {
-    const result = await executeOrder(order, config.runtime.envelope, await world(), {
+    const result = await executeOrder(order, await envelope(), await world(), {
       pool, publisher, units, commandPrefix: config.runtime.commandPrefix,
     });
     if (result.dispatched && result.verdict.kind === "pass") {
@@ -93,7 +97,7 @@ async function main(): Promise<void> {
   const tick = setInterval(() => {
     void (async () => {
       const next = await world();
-      const events = detectEvents(previous, next, config.runtime.envelope, targets);
+      const events = detectEvents(previous, next, await envelope(), targets);
       previous = next;
       if (events.length > 0) {
         console.log("[commander] events:", events.map((e) => `${e.kind}:${"units" in e ? e.units.join(",") : ""}`).join(" "));
@@ -147,10 +151,11 @@ async function main(): Promise<void> {
       const objective = typeof b.objective === "string" ? b.objective.trim() : "";
       if (wanted.length === 0) return { status: 400, body: { error: "units_required" } };
       if (!objective) return { status: 400, body: { error: "objective_required" } };
-      if (wanted.length > config.runtime.envelope.maxUnitsPerAgent) {
+      const env = await envelope();
+      if (wanted.length > env.maxUnitsPerAgent) {
         return { status: 422, body: {
           error: "too_many_units",
-          detail: `cap is ${config.runtime.envelope.maxUnitsPerAgent}, asked for ${wanted.length}`,
+          detail: `cap is ${env.maxUnitsPerAgent}, asked for ${wanted.length}`,
         } };
       }
 

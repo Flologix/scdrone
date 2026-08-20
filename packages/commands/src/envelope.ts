@@ -20,7 +20,17 @@ export type Envelope = {
   altCeilingM: Meters;
   altFloorM: Meters;
   minSpacingM: Meters;
+  /** Below this, a flight needs an operator to approve it. */
   batteryReservePct: number;
+  /**
+   * Below this, a flight is refused outright and cannot be approved.
+   *
+   * The reserve is an authority limit — "20% is low, do you still want to?" — and that is
+   * the right shape for a judgement call. It is the wrong shape near zero, where the
+   * approve button turns a crash into one click. Only `land` and `halt` remain available.
+   * Set to 0 to disable, which should be a deliberate act.
+   */
+  batteryFloorPct: number;
   /** Cap on how many units one agent may command in a single order. Pilots are exempt. */
   maxUnitsPerAgent: number;
 };
@@ -35,6 +45,7 @@ export const DEFAULT_ENVELOPE: Omit<Envelope, "home"> = {
   altFloorM: 0,
   minSpacingM: 5,
   batteryReservePct: 20,
+  batteryFloorPct: 5,
   maxUnitsPerAgent: 12,
 };
 
@@ -44,6 +55,7 @@ export type Rule =
   | "geofence"
   | "min_spacing"
   | "battery_reserve"
+  | "battery_floor"
   | "max_units"
   | "unplannable";
 
@@ -130,6 +142,23 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
         violations.push({
           rule: "min_spacing",
           message: `min_spacing: ${a.unitId}↔${b.unitId} would be ${d.toFixed(1)} m apart, floor is ${envelope.minSpacingM} m`,
+        });
+      }
+    }
+  }
+
+  // A battery below the hard floor is not a judgement call. Refused as a violation so
+  // there is no approve button — an operator can waive the reserve, never the floor.
+  // Recovery verbs are exempt: refusing `land` on a flat battery would be the worst rule
+  // in the system.
+  if (envelope.batteryFloorPct > 0 && !RECOVERY_VERBS.has(command.verb)) {
+    for (const unit of unitsById(world, command.units)) {
+      if (unit.batteryPct < envelope.batteryFloorPct) {
+        violations.push({
+          rule: "battery_floor",
+          message:
+            `battery_floor: ${unit.id} at ${unit.batteryPct}%, hard floor is ` +
+            `${envelope.batteryFloorPct}% — land or halt only`,
         });
       }
     }

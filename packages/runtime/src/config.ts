@@ -53,6 +53,7 @@ export function readConfig(env: Env = process.env): Config {
       altFloorM: optionalNum(env, "SCDRONE_ALT_FLOOR_M", 0),
       minSpacingM: optionalNum(env, "SCDRONE_MIN_SPACING_M", 5),
       batteryReservePct: optionalNum(env, "SCDRONE_BATTERY_RESERVE_PCT", 20),
+      batteryFloorPct: optionalNum(env, "SCDRONE_BATTERY_FLOOR_PCT", 5),
       maxUnitsPerAgent: optionalNum(env, "SCDRONE_MAX_UNITS_PER_AGENT", 12),
     },
   };

@@ -46,7 +46,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     issuedAt: Date.now(),
   };
 
-  const result = await executeOrder(order, rt.config.envelope, await rt.world(), {
+  const result = await executeOrder(order, await rt.envelope(), await rt.world(), {
     pool,
     publisher: rt.publisher,
     units: await rt.units(),

@@ -12,10 +12,11 @@
 // larger scale: two web replicas must not collide either.
 
 import {
-  TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadUnits,
-  parseTelemetry, readConfig,
+  TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadSiteEnvelope,
+  loadUnits, parseTelemetry, readConfig,
   type Config, type MqttLike, type Publisher, type UnitRecord,
 } from "@scdrone/runtime";
+import type { Envelope } from "@scdrone/commands";
 
 type Runtime = {
   config: Config;
@@ -23,6 +24,14 @@ type Runtime = {
   cache: TelemetryCache;
   units: () => Promise<UnitRecord[]>;
   world: () => Promise<ReturnType<typeof buildWorldState>>;
+  /**
+   * The safety envelope as it stands right now.
+   *
+   * Read per-order rather than captured at startup, so moving the geofence or lowering
+   * the ceiling takes effect on the next command instead of the next deploy. The env
+   * values remain the fallback for a database with no site row.
+   */
+  envelope: () => Promise<Envelope>;
 };
 
 const KEY = Symbol.for("scdrone.runtime");
@@ -54,6 +63,7 @@ async function start(): Promise<Runtime> {
     cache,
     units,
     world: async () => buildWorldState(await units(), cache, Date.now()),
+    envelope: () => loadSiteEnvelope(pool, config.envelope),
   };
 }
 

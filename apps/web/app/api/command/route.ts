@@ -66,7 +66,7 @@ export async function POST(req: Request) {
     issuedAt: Date.now(),
   };
 
-  const result = await executeOrder(order, rt.config.envelope, world, {
+  const result = await executeOrder(order, await rt.envelope(), world, {
     pool: getPool(rt.config.databaseUrl),
     publisher: rt.publisher,
     units: await rt.units(),

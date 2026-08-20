@@ -23,6 +23,29 @@ type FleetUnit = {
 
 type Link = { mavlink_udp_port: number; telemetry_topic: string; command_topic: string };
 
+type Site = {
+  home: { lat: number; lng: number };
+  geofence_radius_m: number;
+  alt_ceiling_m: number;
+  alt_floor_m: number;
+  min_spacing_m: number;
+  battery_reserve_pct: number;
+  battery_floor_pct: number;
+  max_units_per_agent: number;
+};
+
+/** Every editable limit, with the copy that explains what it actually stops. */
+const SITE_FIELDS: Array<{ key: keyof Site | "home_lat" | "home_lng"; label: string; note: string; step?: string }> = [
+  { key: "home_lat", label: "Home latitude", note: "Centre of the geofence", step: "0.000001" },
+  { key: "home_lng", label: "Home longitude", note: "Centre of the geofence", step: "0.000001" },
+  { key: "geofence_radius_m", label: "Geofence radius", note: "Metres from home. Nothing may be sent beyond it." },
+  { key: "alt_ceiling_m", label: "Altitude ceiling", note: "Metres above home" },
+  { key: "min_spacing_m", label: "Minimum spacing", note: "Metres between any two aircraft, measured in 3D" },
+  { key: "battery_reserve_pct", label: "Battery reserve", note: "Below this, a flight needs your approval" },
+  { key: "battery_floor_pct", label: "Battery hard floor", note: "Below this, only land and halt. Cannot be approved." },
+  { key: "max_units_per_agent", label: "Max units per agent", note: "Pilots are exempt" },
+];
+
 const CLASSES = ["multicopter", "rover", "fixed_wing"] as const;
 const POLL_MS = 2_000;
 
@@ -34,12 +57,19 @@ export default function Fleet() {
   const [vehicleClass, setVehicleClass] = useState<string>("multicopter");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [site, setSite] = useState<Site | null>(null);
+  const [siteDraft, setSiteDraft] = useState<Record<string, string>>({});
+  const [siteMsg, setSiteMsg] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const r = await fetch("/api/units").then((x) => x.json());
+      const [r, s] = await Promise.all([
+        fetch("/api/units").then((x) => x.json()),
+        fetch("/api/site").then((x) => x.json()),
+      ]);
       setUnits(r.units ?? []);
       setLink(r.link ?? null);
+      setSite(s);
     } catch {
       // A failed poll should not wipe the list the operator is reading.
     }
@@ -78,6 +108,28 @@ export default function Fleet() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const saveSite = async () => {
+    setSiteMsg(null);
+    const body: Record<string, number> = {};
+    for (const [k, v] of Object.entries(siteDraft)) {
+      if (v.trim() === "") continue;
+      body[k] = Number(v);
+    }
+    const r = await fetch("/api/site", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      setSiteMsg(res.detail ?? res.error ?? "could not save");
+      return;
+    }
+    setSiteDraft({});
+    setSiteMsg("Saved — applies to the next order");
+    await refresh();
   };
 
   const remove = async (u: FleetUnit) => {
@@ -201,6 +253,67 @@ export default function Fleet() {
                 </div>
               ))
             )}
+          </div>
+        </section>
+
+        {/* ── site envelope ─────────────────────────────────────── */}
+        <section style={{ marginBottom: 30 }}>
+          <div className="label" style={{ marginBottom: 10 }}>Site &amp; safety limits</div>
+          <div style={{ border: "1px solid var(--line)", padding: 16 }}>
+            <p style={{ margin: "0 0 16px", color: "var(--muted)", fontSize: 13.5, lineHeight: 1.65, maxWidth: 640 }}>
+              These apply to every order, whether you issue it or an agent does. Changes take
+              effect on the next command — nothing needs restarting.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 14 }}>
+              {SITE_FIELDS.map((f) => {
+                const current =
+                  f.key === "home_lat" ? site?.home.lat
+                  : f.key === "home_lng" ? site?.home.lng
+                  : (site?.[f.key as keyof Site] as number | undefined);
+                return (
+                  <label key={f.key} style={{ display: "block" }}>
+                    <div style={{ fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--muted)", marginBottom: 4 }}>
+                      {f.label}
+                    </div>
+                    <input
+                      value={siteDraft[f.key] ?? (current != null ? String(current) : "")}
+                      onChange={(e) => setSiteDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                      inputMode="decimal"
+                      step={f.step}
+                      aria-label={f.label}
+                      style={{ ...fieldStyle(0), width: "100%" }}
+                    />
+                    <div style={{ fontFamily: "var(--mono)", fontSize: 9.5, color: "var(--dim)", marginTop: 4, lineHeight: 1.5 }}>
+                      {f.note}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 16 }}>
+              <button
+                className="btn"
+                disabled={Object.keys(siteDraft).length === 0}
+                onClick={() => void saveSite()}
+              >
+                Save limits
+              </button>
+              {Object.keys(siteDraft).length > 0 ? (
+                <button className="btn" onClick={() => { setSiteDraft({}); setSiteMsg(null); }}>
+                  Discard
+                </button>
+              ) : null}
+              {siteMsg ? (
+                <span
+                  style={{
+                    fontFamily: "var(--mono)", fontSize: 11.5,
+                    color: siteMsg.startsWith("Saved") ? "var(--ok)" : "var(--crit)",
+                  }}
+                >
+                  {siteMsg}
+                </span>
+              ) : null}
+            </div>
           </div>
         </section>
 

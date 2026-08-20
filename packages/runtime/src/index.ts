@@ -4,6 +4,7 @@
 // dependencies; this one owns MQTT, Postgres, and the clock.
 
 export { readConfig, type Config } from "./config.js";
+export { loadEnvelope, loadSiteEnvelope, toEnvelope, updateSite, type SitePatch } from "./site.js";
 export { getPool, closePool } from "./db.js";
 // Moved to @scdrone/commands: it is pure, and the browser needs it without dragging
 // pg along. Re-exported here so server-side callers keep one import site.

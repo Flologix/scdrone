@@ -39,6 +39,36 @@ CREATE TABLE orders (
 CREATE INDEX orders_issued_at_idx ON orders (issued_at DESC);
 CREATE INDEX orders_pending_approval_idx ON orders (issued_at DESC) WHERE approval = 'pending';
 
+-- The safety envelope for this site.
+--
+-- One row, ever. It lives in the database rather than the environment because a flying
+-- site is a property of where you are standing, not of how the process was launched —
+-- moving to a new field should not mean editing a dotfile and restarting three services.
+--
+-- Agents cannot reach this table. Changing it is an operator act, and the limits still
+-- apply identically to every order whatever issued it.
+CREATE TABLE site_config (
+  id                  BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  home_lat            DOUBLE PRECISION NOT NULL,
+  home_lng            DOUBLE PRECISION NOT NULL,
+  geofence_radius_m   DOUBLE PRECISION NOT NULL CHECK (geofence_radius_m > 0),
+  alt_ceiling_m       DOUBLE PRECISION NOT NULL CHECK (alt_ceiling_m > 0),
+  alt_floor_m         DOUBLE PRECISION NOT NULL,
+  min_spacing_m       DOUBLE PRECISION NOT NULL CHECK (min_spacing_m >= 0),
+  battery_reserve_pct DOUBLE PRECISION NOT NULL CHECK (battery_reserve_pct BETWEEN 0 AND 100),
+  -- Beneath the reserve, and unapprovable. See Envelope.batteryFloorPct.
+  battery_floor_pct   DOUBLE PRECISION NOT NULL CHECK (battery_floor_pct BETWEEN 0 AND 100),
+  max_units_per_agent INTEGER NOT NULL CHECK (max_units_per_agent > 0),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (battery_floor_pct <= battery_reserve_pct)
+);
+
+-- Seeded at CMAC, the ArduPilot SITL default, with conservative civilian limits.
+INSERT INTO site_config
+  (home_lat, home_lng, geofence_radius_m, alt_ceiling_m, alt_floor_m,
+   min_spacing_m, battery_reserve_pct, battery_floor_pct, max_units_per_agent)
+VALUES (-35.363262, 149.165237, 1000, 120, 0, 5, 20, 5, 12);
+
 -- Delegations. `unit_ids` is the fleet the agent owns; ownership is exclusive and is
 -- re-claimed from these rows when the commander restarts.
 CREATE TABLE agents (
