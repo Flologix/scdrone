@@ -182,7 +182,9 @@ export default function Home() {
   );
 
   return (
-    <main style={{ position: "absolute", inset: 0 }}>
+    // Fixed rather than absolute, with its own overflow rule: the map fills the viewport
+    // and must not scroll, but that is the map's business and not the whole app's.
+    <main style={{ position: "fixed", inset: 0, overflow: "hidden" }}>
       <MapView center={HOME} onReady={onReady}>
         {map ? (
           <UnitLayer
@@ -198,7 +200,15 @@ export default function Home() {
         ) : null}
       </MapView>
       {/* Left rail: who is flying, then who is commanding them. */}
-      <div style={{ position: "absolute", top: 12, left: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div
+        style={{
+          position: "absolute", top: 12, left: 12, display: "flex", flexDirection: "column",
+          gap: 8,
+          // Many units and several agents can outgrow the window. Scroll the rail, not the
+          // map behind it.
+          maxHeight: "calc(100vh - 84px)", overflowY: "auto", paddingRight: 4,
+        }}
+      >
         <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
         <AgentRail
           agents={agents}
@@ -210,7 +220,13 @@ export default function Home() {
       </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       {/* Right rail: what needs a decision, then the vertical view the map cannot give. */}
-      <div style={{ position: "absolute", top: 46, right: 12, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end" }}>
+      <div
+        style={{
+          position: "absolute", top: 46, right: 12, display: "flex", flexDirection: "column",
+          gap: 8, alignItems: "flex-end",
+          maxHeight: "calc(100vh - 118px)", overflowY: "auto", paddingLeft: 4,
+        }}
+      >
         <ApprovalPanel pending={pendingApprovals} onDecide={(id, d) => void decide(id, d)} />
         <Profile3D store={store} selected={selected} ownership={ownership} idBySysid={idBySysid} />
         <FlightLog orders={flightLog} />
