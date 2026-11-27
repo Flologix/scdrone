@@ -251,3 +251,24 @@ describe("check — separation is three-dimensional", () => {
     expect(check(o, env, w).kind).toBe("pass");
   });
 });
+
+describe("spacing from units outside the order", () => {
+  test("refuses a goto onto another aircraft's position", () => {
+    // `b` is not in the order, so target-to-target spacing alone never compared it.
+    const v = check(order({ command: { verb: "goto", units: ["a"], at: { lat: 45.4216, lng: -75.6972 } } }), env, world);
+    expect(v.kind).toBe("violate");
+    if (v.kind === "violate") expect(v.violations[0]!.message).toMatch(/a would be .* from b/);
+  });
+
+  test("passes a goto that stays clear of it", () => {
+    const v = check(order({ command: { verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } } }), env, world);
+    expect(v.kind).toBe("pass");
+  });
+
+  test("an aircraft directly above the destination is clear when the altitudes differ enough", () => {
+    const high = { ...mkUnit("b", 45.4216, -75.6972), altRelM: 40 };
+    const w: WorldState = { units: [mkUnit("a", 45.4215, -75.6972), high], nowMs: 1_000 };
+    const v = check(order({ command: { verb: "goto", units: ["a"], at: { lat: 45.4216, lng: -75.6972 } } }), env, w);
+    expect(v.kind).toBe("pass");
+  });
+});

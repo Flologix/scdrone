@@ -5,9 +5,7 @@
 // structurally impossible rather than merely discouraged.
 
 import { parseToolCall, type Command, type Order } from "@scdrone/commands";
-import { executeOrder, getPool } from "@scdrone/runtime";
 import { getRuntime } from "@/src/runtime";
-import { preempt } from "@/src/commander";
 
 // Next.js reads these two exported names specifically. `runtime` is why the import
 // above is aliased to `getRuntime` — the route segment config owns that identifier.
@@ -46,18 +44,10 @@ export async function POST(req: Request) {
     return json({ error: "bad_tool_call", detail: String(err instanceof Error ? err.message : err) }, 400);
   }
 
-  // §4.1 — the pilot always preempts. Ownership is released before the order goes out, so
-  // there is no window in which an agent and the pilot both believe they command the unit.
-  //
-  // Deliberately before the envelope check, and therefore **even when the order is
-  // refused**: it is the pilot's intent to take control that revokes, not the order's
-  // success. Revoking only on `pass` would leave a refused order looking like a takeover
-  // while the agent kept flying the aircraft, which is exactly the ambiguity "no
-  // negotiation" exists to remove.
-  await preempt(command.units);
-
+  // §4.1 — the pilot always preempts. There is no separate preemption step any more: the
+  // Fleet gives every unit to the latest order that reaches it, so a pilot order simply
+  // supersedes whatever an agent had it doing — orbit and follow included.
   const rt = await getRuntime();
-  const world = await rt.world();
 
   const order: Order = {
     id: crypto.randomUUID(),
@@ -66,12 +56,7 @@ export async function POST(req: Request) {
     issuedAt: Date.now(),
   };
 
-  const result = await executeOrder(order, await rt.envelope(), world, {
-    pool: getPool(rt.config.databaseUrl),
-    publisher: rt.publisher,
-    units: await rt.units(),
-    commandPrefix: rt.config.commandPrefix,
-  });
+  const result = await rt.fleet.execute(order);
   const { verdict } = result;
 
   return json({
@@ -79,8 +64,13 @@ export async function POST(req: Request) {
     verdict: verdict.kind,
     ...(verdict.kind === "violate" ? { violations: verdict.violations } : {}),
     ...(verdict.kind === "exceeds-authority" ? { reasons: verdict.reasons } : {}),
+    // Where the planner sent each unit. The same values the ghost preview draws, returned
+    // so a caller can check arrival against the plan rather than re-deriving it.
+    targets: verdict.kind === "violate" ? [] : verdict.targets,
     published: result.published,
     failed: result.failed,
+    // Per-unit progress from here on: GET /api/orders/<order_id>.
+    status: result.status,
   }, verdict.kind === "pass" ? 200 : 422);
 }
 
@@ -93,10 +83,21 @@ export async function GET() {
   const sysidById = new Map(units.map((u) => [u.id, u.sysid]));
   return json({
     now: world.nowMs,
-    units: world.units.map((u) => ({
-      id: u.id, name: u.name, sysid: sysidById.get(u.id) ?? null, position: u.position,
-      alt_rel_m: u.altRelM, battery_pct: u.batteryPct, armed: u.armed,
-      telemetry_age_ms: u.lastTelemetryAt ? world.nowMs - u.lastTelemetryAt : null,
-    })),
+    units: world.units.map((u) => {
+      const sysid = sysidById.get(u.id) ?? null;
+      // Fields the planner does not use but a supervisor does — heading for look_at, mode
+      // to see what the autopilot is actually doing — come straight from the cache.
+      const s = sysid == null ? null : rt.cache.get(sysid);
+      return {
+        id: u.id, name: u.name, sysid, position: u.position,
+        alt_rel_m: u.altRelM, battery_pct: u.batteryPct, armed: u.armed,
+        heading_deg: s?.headingDeg ?? null, speed_mps: s?.speedMps ?? null,
+        velocity_enu: s?.velocityENU ?? null, mode: s?.mode ?? null, ekf_ok: s?.ekfOk ?? null,
+        gps_fix: s?.gpsFix ?? null, gps_sats: s?.gpsSats ?? null, prearm_ok: s?.prearmOk ?? null,
+        // The order currently responsible for this unit, for GET /api/orders/<id>.
+        order_id: rt.fleet.ownerOf(u.id),
+        telemetry_age_ms: u.lastTelemetryAt ? world.nowMs - u.lastTelemetryAt : null,
+      };
+    }),
   });
 }

@@ -11,7 +11,7 @@
 // exists now because the command stays intent-shaped on the wire, which makes a future
 // tier-1 vehicle a new branch rather than a new protocol.
 
-import type { Command, UnitTarget } from "@scdrone/commands";
+import type { Command, UnitTarget, WorldState } from "@scdrone/commands";
 import type { Publisher } from "./mqttClient.js";
 import { commandTopic, type UnitRecord } from "./registry.js";
 
@@ -23,7 +23,7 @@ export type DispatchResult = {
 };
 
 /** ArduPilot flight modes used to express verbs that are mode changes, not positions. */
-const MODE_FOR_VERB: Partial<Record<Command["verb"], string>> = {
+export const MODE_FOR_VERB: Partial<Record<Command["verb"], string>> = {
   land: "LAND",
   halt: "BRAKE",
 };
@@ -36,6 +36,12 @@ const MODE_FOR_VERB: Partial<Record<Command["verb"], string>> = {
  */
 const AFTER_ARM_MS = Number(process.env.SCDRONE_AFTER_ARM_MS ?? 450);
 
+/** Delay between the GUIDED mode change and ARM, for the mode to latch on the heartbeat. */
+const AFTER_MODE_MS = Number(process.env.SCDRONE_AFTER_MODE_MS ?? 400);
+
+/** Below this an aircraft is treated as on the ground, where a goto would launch it. */
+const TURN_IN_PLACE_MIN_ALT_M = 3;
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export async function dispatch(
@@ -44,13 +50,35 @@ export async function dispatch(
   units: readonly UnitRecord[],
   publisher: Publisher,
   config: DispatchConfig,
+  /** Where units are now. Only needed to turn a waypoint-tier unit in place (look_at). */
+  world?: WorldState,
 ): Promise<DispatchResult> {
   const byId = new Map(units.map((u) => [u.id, u]));
+  const now = new Map((world?.units ?? []).map((u) => [u.id, u]));
   const result: DispatchResult = { published: [], failed: [] };
 
-  for (const t of targets) {
-    const unit = byId.get(t.unitId);
-    if (!unit) throw new Error(`unregistered_unit: ${t.unitId} has no registry entry`);
+  for (const t0 of targets) {
+    const unit = byId.get(t0.unitId);
+    if (!unit) throw new Error(`unregistered_unit: ${t0.unitId} has no registry entry`);
+
+    // A heading with no destination — look_at — on an autopilot that only takes
+    // positions. Expressed as "hold where you are, facing this way". The predecessor sent
+    // nothing at all here, so look_at was silently a no-op on every real aircraft.
+    let t = t0;
+    if (!t0.at && t0.facingDeg != null && unit.tier.tier === "waypoint") {
+      const here = now.get(t0.unitId);
+      if (!here?.position) {
+        result.failed.push({ unitId: t0.unitId, topic: "", error: `no_position: cannot turn ${t0.unitId} in place` });
+        continue;
+      }
+      // A goto to a grounded aircraft is a takeoff in the bridge. Turning to look at
+      // something must never launch the aircraft.
+      if (here.altRelM < TURN_IN_PLACE_MIN_ALT_M) {
+        result.failed.push({ unitId: t0.unitId, topic: "", error: `on_ground: ${t0.unitId} must be airborne to turn` });
+        continue;
+      }
+      t = { ...t0, at: here.position };
+    }
 
     const steps = stepsFor(command, t, unit, config);
     // A verb that neither moves the unit nor changes its mode (look_at on a
@@ -112,9 +140,16 @@ function stepsFor(
   }
 
   if (command.verb === "takeoff") {
-    // ARM first. The bridge's takeoff handler waits for the armed flag but never sets
-    // it — sequencing that is the caller's job, and this is the caller.
+    // GUIDED, then ARM, then TAKEOFF. The bridge's takeoff handler waits for the armed
+    // flag but never sets it — sequencing that is the caller's job, and this is the
+    // caller. GUIDED leads because a just-landed aircraft is still in LAND, which
+    // ArduPilot refuses to arm in ("Arm: Land mode not armable").
     return [
+      {
+        topic: commandTopic(config.commandPrefix, unit.sysid, "mode"),
+        payload: { mode: "GUIDED" },
+        delayAfterMs: AFTER_MODE_MS,
+      },
       {
         topic: commandTopic(config.commandPrefix, unit.sysid, "arm"),
         payload: { arm: true },

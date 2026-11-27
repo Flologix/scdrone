@@ -203,7 +203,8 @@ export function parseToolCall(name: string, args: Record<string, unknown>): Comm
     case "orbit": {
       const around = requireLatLng(args);
       const radius = num(args.radius);
-      if (radius == null) throw new Error("missing_radius: `radius` must be a number");
+      // Zero or less would plan every unit onto the centre point.
+      if (radius == null || radius <= 0) throw new Error("missing_radius: `radius` must be a number of metres, above zero");
       return { verb: "orbit", units: unitIds, around, radius };
     }
 

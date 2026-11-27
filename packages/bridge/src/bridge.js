@@ -334,6 +334,18 @@ function telemetryTopicForSysid(sysid) {
 }
 
 /**
+ * scdrone: a discrete vehicle event (ack, status text) on `<telemetry>/<sysid>/<kind>`.
+ * A sub-topic rather than a field on the position stream: position is rate-limited and
+ * latest-wins, and an ack dropped by either would be gone.
+ */
+function publishVehicleEvent(mq, sysid, kind, body) {
+  const topic = `${telemetryTopicForSysid(sysid)}/${kind}`;
+  mq.publish(topic, JSON.stringify({ ...body, at: Date.now() }), { qos: 1 }, (err) => {
+    if (err) console.error(`[mavlink-mqtt-bridge] ${kind} publish failed:`, err.message || err);
+  });
+}
+
+/**
  * Per-vehicle broadcast id used as `vehicle_id` in the telemetry JSON
  * (also drives `update.droneId` in the browser, which the AIOT page renders
  * as the live-device tile label). When the MAV_TYPE has been received from
@@ -455,6 +467,9 @@ const COPTER_MODES = {
   RTL: 6,
   LAND: 9,
   POSHOLD: 16,
+  /** scdrone: halt is BRAKE. Missing from the FLAI table, so every halt was dropped as
+   *  "unknown mode" — the aircraft kept flying and nothing upstream knew. */
+  BRAKE: 17,
 };
 
 /** Reverse lookup: custom_mode number → ArduCopter mode name. Used by telemetry publish. */
@@ -926,7 +941,9 @@ function main() {
         const takeoffT = `${COMMAND_PREFIX}/drone/+/takeoff`;
         const manT = `${COMMAND_PREFIX}/drone/+/manual_override`;
         const rcT = `${COMMAND_PREFIX}/drone/+/rc`;
-        mqttClient.subscribe([gotoT, armT, modeT, takeoffT, manT, rcT], { qos: 0 }, (err) => {
+        // scdrone: QoS 1 — at-least-once. Over a real network a QoS 0 command is simply
+        // lost on a dropped packet, and nothing upstream would know.
+        mqttClient.subscribe([gotoT, armT, modeT, takeoffT, manT, rcT], { qos: 1 }, (err) => {
           if (err) console.error("[mavlink-mqtt-bridge] subscribe failed:", err.message || err);
           else {
             console.log(
@@ -980,6 +997,14 @@ function onMavlinkTelemetryPacket(mq, packet) {
         `[mavlink-mqtt-bridge] COMMAND_ACK sys=${sysid} ${mavCmdLabel(cmd)} → ${mavResultLabel(res)}`
       );
     }
+    /** scdrone: publish every ack, so the platform can tell "sent" from "accepted" from
+     *  "refused by the autopilot". Logging alone left the operator blind to a refusal. */
+    publishVehicleEvent(mq, sysid, "ack", {
+      command: mavCmdLabel(cmd),
+      command_id: cmd,
+      result: mavResultLabel(res),
+      result_id: res,
+    });
     return;
   }
 
@@ -1068,6 +1093,9 @@ function onMavlinkTelemetryPacket(mq, packet) {
     }
     if (typeof v.lastEkfOk === "boolean") payload.ekf_ok = v.lastEkfOk;
     if (typeof v.lastEkfFlags === "number") payload.ekf_flags_raw = v.lastEkfFlags;
+    if (typeof v.lastGpsFix === "number") payload.gps_fix = v.lastGpsFix;
+    if (typeof v.lastGpsSats === "number") payload.gps_sats = v.lastGpsSats;
+    if (typeof v.lastPrearmOk === "boolean") payload.prearm_ok = v.lastPrearmOk;
 
     const json = JSON.stringify(payload);
     dbWriteTelemetry(telemTopic, payload);
@@ -1081,10 +1109,31 @@ function onMavlinkTelemetryPacket(mq, packet) {
     if (h != null && Number.isFinite(h) && h >= 0) {
       v.lastHeadingDeg = ((h % 360) + 360) % 360;
     }
+  } else if (packet.header.msgid === common.StatusText.MSG_ID) {
+    /** scdrone: the autopilot's own explanations — "PreArm: GPS not healthy", "Arm: Land
+     *  mode not armable". The reason behind a FAILED ack usually only exists here. */
+    const text = typeof data.text === "string" ? data.text.replace(/\0+$/, "").trim() : "";
+    if (text) {
+      publishVehicleEvent(mq, sysid, "status", { severity: Number(data.severity ?? 6), text });
+    }
+  } else if (packet.header.msgid === common.GpsRawInt.MSG_ID) {
+    /** scdrone: fix quality, so "no position" can be told apart from "no GPS lock". */
+    v.lastGpsFix = typeof data.fixType === "number" ? data.fixType : null;
+    v.lastGpsSats = typeof data.satellitesVisible === "number" && data.satellitesVisible !== 255
+      ? data.satellitesVisible : null;
   } else if (packet.header.msgid === common.SysStatus.MSG_ID) {
     const br = data.batteryRemaining;
     if (typeof br === "number" && br >= 0 && br <= 100) v.lastBatPct = br;
-  } else if (common.EkfStatusReport && packet.header.msgid === common.EkfStatusReport.MSG_ID) {
+    /** scdrone: the autopilot's own pre-arm verdict. "EKF has a position" is not enough —
+     *  SITL refused to arm ("Need Position Estimate") with that flag already set. Only
+     *  meaningful when the FC reports the check as present. */
+    const PREARM = 0x10000000; // MAV_SYS_STATUS_PREARM_CHECK
+    const present = Number(data.onboardControlSensorsPresent ?? 0);
+    const health = Number(data.onboardControlSensorsHealth ?? 0);
+    v.lastPrearmOk = (present & PREARM) !== 0 ? (health & PREARM) !== 0 : null;
+  } else if (packet.header.msgid === ardupilotmega.EkfStatusReport.MSG_ID) {
+    /** scdrone: EKF_STATUS_REPORT is in the ardupilotmega dialect, not common. Checked
+     *  against `common` it never matched, so ekf_ok was never published at all. */
     const flags = typeof data.flags === "number" ? data.flags : 0;
     v.lastEkfFlags = flags;
     // ArduCopter EKF flags: 1=VELOCITY, 2=POS_HORIZ_REL, 4=POS_HORIZ_ABS,

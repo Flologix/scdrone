@@ -25,6 +25,11 @@ export type TelemetrySample = {
   /** Flight-mode name, e.g. "GUIDED". */
   mode: string | null;
   ekfOk: boolean | null;
+  /** MAVLink GPS_FIX_TYPE: 0-1 no fix, 2 2D, 3 3D, 4+ DGPS/RTK. Null if not reported. */
+  gpsFix: number | null;
+  gpsSats: number | null;
+  /** The autopilot's pre-arm checks pass. Null when it does not report them. */
+  prearmOk: boolean | null;
   /** Epoch ms, supplied by the caller. */
   receivedAt: number;
 };
@@ -94,6 +99,9 @@ export function parseTelemetry(raw: string, receivedAt: number): TelemetrySample
     armed: o.armed === true,
     mode: typeof o.mode === "string" ? o.mode : null,
     ekfOk: typeof o.ekf_ok === "boolean" ? o.ekf_ok : null,
+    gpsFix: pick(o, "gps_fix", "gpsFix"),
+    gpsSats: pick(o, "gps_sats", "gpsSats"),
+    prearmOk: typeof o.prearm_ok === "boolean" ? o.prearm_ok : null,
     receivedAt,
   };
 }

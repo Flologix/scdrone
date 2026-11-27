@@ -191,9 +191,45 @@ describe("orbit", () => {
 });
 
 describe("follow", () => {
-  test("targets the followed unit's position", () => {
+  // Changed deliberately, not by a refactor: this test used to assert that a follower
+  // targets the leader's exact position, which in SITL flies it into the leader. The
+  // property that matters is the opposite one — station is near the leader, never on it.
+  test("holds station near the leader, never on it", () => {
     const targets = plan({ verb: "follow", units: ["a"], target: "c" }, world);
-    expect(targets[0]!.at).toEqual({ lat: 45.4217, lng: -75.6972 });
+    const d = distanceMeters(targets[0]!.at!.lat, targets[0]!.at!.lng, 45.4217, -75.6972);
+    expect(d).toBeGreaterThanOrEqual(VEHICLE_MIN_SPACING_M.multicopter);
+    expect(d).toBeLessThan(DEFAULT_SPACING_M * 2);
+  });
+
+  test("gives every follower its own slot, spaced apart and clear of the leader", () => {
+    const w: WorldState = {
+      units: [
+        mkUnit("lead", 45.4215, -75.6972),
+        mkUnit("f1", 45.4205, -75.6975), mkUnit("f2", 45.4205, -75.6969), mkUnit("f3", 45.4200, -75.6972),
+      ],
+      nowMs: 1_000,
+    };
+    const targets = plan({ verb: "follow", units: ["f1", "f2", "f3"], target: "lead" }, w);
+    const pts = [{ lat: 45.4215, lng: -75.6972 }, ...targets.map((t) => t.at!)];
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      expect(distanceMeters(pts[i]!.lat, pts[i]!.lng, pts[j]!.lat, pts[j]!.lng))
+        .toBeGreaterThanOrEqual(VEHICLE_MIN_SPACING_M.multicopter);
+    }
+  });
+
+  test("trails a moving leader: station is behind it along its course", () => {
+    const lead = { ...mkUnit("lead", 45.4215, -75.6972), velocity: { e: 5, n: 0, u: 0 } };
+    const w: WorldState = { units: [lead, mkUnit("f", 45.4215, -75.6990)], nowMs: 1_000 };
+    const [t] = plan({ verb: "follow", units: ["f"], target: "lead" }, w);
+    // Leader heads east, so the follower's station is west of it.
+    expect(t!.at!.lng).toBeLessThan(-75.6972);
+    expect(t!.facingDeg).toBeCloseTo(90, 0);
+  });
+
+  test("matches the leader's altitude once it is flying", () => {
+    const lead = { ...mkUnit("lead", 45.4215, -75.6972), altRelM: 35 };
+    const w: WorldState = { units: [lead, mkUnit("f", 45.4205, -75.6972)], nowMs: 1_000 };
+    expect(plan({ verb: "follow", units: ["f"], target: "lead" }, w)[0]!.altRelM).toBe(35);
   });
 
   test("throws when the target is also a follower", () => {

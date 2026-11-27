@@ -5,7 +5,7 @@
 // "yes, do this thing", not "yes, fly to these ninety-second-old coordinates".
 
 import type { Order } from "@scdrone/commands";
-import { executeOrder, getPool, loadPendingOrder, setApproval } from "@scdrone/runtime";
+import { getPool, loadPendingOrder, setApproval } from "@scdrone/runtime";
 import { getRuntime } from "@/src/runtime";
 
 export const runtime = "nodejs";
@@ -46,15 +46,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     issuedAt: Date.now(),
   };
 
-  const result = await executeOrder(order, await rt.envelope(), await rt.world(), {
-    pool,
-    publisher: rt.publisher,
-    units: await rt.units(),
-    commandPrefix: rt.config.commandPrefix,
-    // The operator just supplied the authority this order was missing. It still faces
-    // every hard limit — a `violate` stays refused.
-    approved: true,
-  });
+  // The operator just supplied the authority this order was missing. It still faces
+  // every hard limit — a `violate` stays refused.
+  const result = await rt.fleet.execute(order, { approved: true });
 
   return json({
     id,

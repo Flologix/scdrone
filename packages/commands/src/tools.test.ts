@@ -139,3 +139,10 @@ describe("parseToolCall", () => {
     }
   });
 });
+
+describe("orbit radius", () => {
+  test("refuses a radius of zero or less", () => {
+    expect(() => parseToolCall("orbit", { units: ["a"], lat: 1, lng: 1, radius: 0 })).toThrowError(/radius/);
+    expect(() => parseToolCall("orbit", { units: ["a"], lat: 1, lng: 1, radius: -5 })).toThrowError(/radius/);
+  });
+});

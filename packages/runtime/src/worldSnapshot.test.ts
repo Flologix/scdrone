@@ -11,7 +11,7 @@ const unit = (id: string, sysid: number): UnitRecord => ({
 const sample = (lat: number, at: number): TelemetrySample => ({
   lat, lng: -75, altRelM: 12, altMslM: null, speedMps: null, velocityENU: null,
   headingDeg: null, batteryPct: 77, armed: true, mode: "GUIDED",
-  ekfOk: true, receivedAt: at,
+  ekfOk: true, gpsFix: null, gpsSats: null, prearmOk: null, receivedAt: at,
 });
 
 describe("buildWorldState", () => {

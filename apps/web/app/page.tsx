@@ -15,11 +15,11 @@ import { Roster } from "@/src/ui/Roster";
 import { Readout } from "@/src/ui/Readout";
 import { FormationBar } from "@/src/ui/FormationBar";
 import { FlightBar } from "@/src/ui/FlightBar";
-import { AgentRail } from "@/src/ui/AgentRail";
+import { ControllerRail } from "@/src/ui/ControllerRail";
 import { Profile3D } from "@/src/ui/Profile3D";
 import { FlightLog, useFlightLog } from "@/src/ui/FlightLog";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
-import { decide, delegateAgent, releaseAgent, useAgents } from "@/src/world/useAgents";
+import { decide, useFleet } from "@/src/world/useFleet";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -31,9 +31,10 @@ export default function Home() {
   const { selected, setSelected, marquee, onProject } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
-  const { agents, ownership, pending: pendingApprovals, model } = useAgents();
+  const { controllers, ownership, pending: pendingApprovals } = useFleet();
   const flightLog = useFlightLog();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
+  const [nameById, setNameById] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
 
@@ -43,10 +44,15 @@ export default function Home() {
   useEffect(() => {
     void fetch("/api/command")
       .then((r) => r.json())
-      .then((b: { units: Array<{ id: string; sysid: number | null }> }) => {
+      .then((b: { units: Array<{ id: string; name: string; sysid: number | null }> }) => {
         const m: UnitIdMap = {};
-        for (const u of b.units) if (u.sysid != null) m[u.sysid] = u.id;
+        const names: Record<string, string> = {};
+        for (const u of b.units) {
+          if (u.sysid != null) m[u.sysid] = u.id;
+          names[u.id] = u.name;
+        }
         setIdBySysid(m);
+        setNameById(names);
       })
       .catch(() => setLastVerdict({ verdict: "error", detail: "could not load unit registry" }));
   }, []);
@@ -146,27 +152,11 @@ export default function Home() {
     [selectedSysids, idBySysid, send],
   );
 
-  const onDelegate = useCallback(
-    (objective: string) => {
-      const ids = selectedSysids.map((s) => idBySysid[s]).filter((id): id is string => Boolean(id));
-      if (ids.length === 0) {
-        setLastVerdict({ verdict: "error", detail: "selected units have no registry entry" });
-        return;
-      }
-      void delegateAgent(ids, objective).then((r) =>
-        setLastVerdict(
-          r.ok
-            ? { verdict: "delegated" }
-            : { verdict: "delegate failed", ...(r.detail ? { detail: r.detail } : {}) },
-        ),
-      );
-    },
-    [selectedSysids, idBySysid],
+  // Taking units back from an agent is just a pilot order: the latest order owns a unit.
+  const onTakeBack = useCallback(
+    (unitIds: string[]) => void send(() => ({ verb: "halt", units: unitIds })),
+    [send],
   );
-
-  const onRelease = useCallback((agentId: string) => {
-    void releaseAgent(agentId).then(() => setLastVerdict({ verdict: "released" }));
-  }, []);
 
   const onRosterSelect = useCallback(
     (sysid: number, additive: boolean) => {
@@ -210,13 +200,7 @@ export default function Home() {
         }}
       >
         <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
-        <AgentRail
-          agents={agents}
-          model={model}
-          selectedCount={selected.size}
-          onDelegate={onDelegate}
-          onRelease={onRelease}
-        />
+        <ControllerRail controllers={controllers} names={nameById} onTakeBack={onTakeBack} />
       </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       {/* Right rail: what needs a decision, then the vertical view the map cannot give. */}

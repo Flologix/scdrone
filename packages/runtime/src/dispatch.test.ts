@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { dispatch } from "./dispatch.js";
+import { readFileSync } from "node:fs";
+import { dispatch, MODE_FOR_VERB } from "./dispatch.js";
 import type { Publisher } from "./mqttClient.js";
 import type { UnitRecord } from "./registry.js";
-import type { Command, UnitTarget } from "@scdrone/commands";
+import type { Command, UnitTarget, WorldState } from "@scdrone/commands";
 
 function recorder(opts: { failOn?: string } = {}) {
   const sent: Array<{ topic: string; payload: Record<string, unknown> }> = [];
@@ -85,11 +86,34 @@ describe("waypoint tier", () => {
     expect(sent[0]!.payload).toMatchObject({ mode: "BRAKE" });
   });
 
-  test("publishes nothing for a target with no destination", async () => {
+  test("publishes nothing for a target with neither destination nor heading", async () => {
     const { pub, sent } = recorder();
     const cmd: Command = { verb: "look_at", units: ["a"], at: { lat: 45, lng: -75 } };
     await dispatch(cmd, [target("a", null)], [wp("a", 1)], pub, CFG);
     expect(sent).toHaveLength(0);
+  });
+
+  test("turns an airborne waypoint unit in place for look_at", async () => {
+    const { pub, sent } = recorder();
+    const cmd: Command = { verb: "look_at", units: ["a"], at: { lat: 45, lng: -75 } };
+    const t = { unitId: "a", at: null, altRelM: null, facingDeg: 245 };
+    const world = worldWith({ id: "a", lat: 45.1, lng: -75.1, altRelM: 20 });
+    const r = await dispatch(cmd, [t], [wp("a", 1)], pub, CFG, world);
+    expect(r.failed).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.topic).toBe("gcs/commands/drone/1/goto");
+    // Holds its own position, does not change altitude, turns.
+    expect(sent[0]!.payload).toEqual({ lat: 45.1, lng: -75.1, yaw_deg: 245 });
+  });
+
+  test("never turns a grounded unit in place, because a goto would launch it", async () => {
+    const { pub, sent } = recorder();
+    const cmd: Command = { verb: "look_at", units: ["a"], at: { lat: 45, lng: -75 } };
+    const t = { unitId: "a", at: null, altRelM: null, facingDeg: 245 };
+    const world = worldWith({ id: "a", lat: 45.1, lng: -75.1, altRelM: 0.2 });
+    const r = await dispatch(cmd, [t], [wp("a", 1)], pub, CFG, world);
+    expect(sent).toHaveLength(0);
+    expect(r.failed[0]!.error).toMatch(/on_ground/);
   });
 });
 
@@ -148,19 +172,25 @@ describe("results and failures", () => {
 });
 
 describe("takeoff arms first", () => {
-  test("publishes ARM before TAKEOFF, in that order", async () => {
+  test("publishes GUIDED, then ARM, then TAKEOFF, in that order", async () => {
     // ArduPilot will not climb while disarmed, and the bridge's takeoff handler only
     // waits for the armed flag — it never sends ARM itself. Sequencing that is the
     // caller's job, which is here.
+    //
+    // GUIDED comes before ARM because an aircraft that has just landed is still in LAND,
+    // and ArduPilot refuses to arm in it ("Arm: Land mode not armable"). Measured in SITL:
+    // the second takeoff of every session failed this way.
     const { pub, sent } = recorder();
     const cmd: Command = { verb: "takeoff", units: ["a"], alt: 20 };
     await dispatch(cmd, [target("a", 45, 20)], [wp("a", 1)], pub, CFG);
     expect(sent.map((s) => s.topic)).toEqual([
+      "gcs/commands/drone/1/mode",
       "gcs/commands/drone/1/arm",
       "gcs/commands/drone/1/takeoff",
     ]);
-    expect(sent[0]!.payload).toMatchObject({ arm: true });
-    expect(sent[1]!.payload).toMatchObject({ alt_rel_m: 20 });
+    expect(sent[0]!.payload).toMatchObject({ mode: "GUIDED" });
+    expect(sent[1]!.payload).toMatchObject({ arm: true });
+    expect(sent[2]!.payload).toMatchObject({ alt_rel_m: 20 });
   });
 
   test("arms every unit in a multi-unit takeoff", async () => {
@@ -168,8 +198,10 @@ describe("takeoff arms first", () => {
     const cmd: Command = { verb: "takeoff", units: ["a", "b"], alt: 20 };
     await dispatch(cmd, [target("a", 45, 20), target("b", 46, 20)], [wp("a", 1), wp("b", 2)], pub, CFG);
     expect(sent.map((s) => s.topic)).toEqual([
+      "gcs/commands/drone/1/mode",
       "gcs/commands/drone/1/arm",
       "gcs/commands/drone/1/takeoff",
+      "gcs/commands/drone/2/mode",
       "gcs/commands/drone/2/arm",
       "gcs/commands/drone/2/takeoff",
     ]);
@@ -194,7 +226,8 @@ describe("takeoff arms first", () => {
     const r = await dispatch(cmd, [target("a", 45, 20)], [wp("a", 1)], pub, CFG);
     expect(r.failed).toHaveLength(1);
     expect(r.failed[0]!.topic).toBe("gcs/commands/drone/1/arm");
-    expect(r.published).toHaveLength(0);
+    // GUIDED went out before the ARM failed; the takeoff must not follow it.
+    expect(r.published.map((p) => p.topic)).not.toContain("gcs/commands/drone/1/takeoff");
   });
 
   test("an intent-tier unit that accepts takeoff is not armed separately", async () => {
@@ -204,5 +237,31 @@ describe("takeoff arms first", () => {
     await dispatch(cmd, [target("a", 45, 20)], [intent("a", 1, ["takeoff"])], pub, CFG);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.topic).toBe("gcs/commands/drone/1/intent");
+  });
+});
+
+function worldWith(u: { id: string; lat: number; lng: number; altRelM: number }): WorldState {
+  return {
+    nowMs: 0,
+    units: [{
+      id: u.id, name: u.id, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+      position: { lat: u.lat, lng: u.lng }, altRelM: u.altRelM, velocity: { e: 0, n: 0, u: 0 },
+      batteryPct: 90, armed: true, lastTelemetryAt: 0,
+    }],
+  };
+}
+
+describe("modes the bridge can resolve", () => {
+  // The bridge drops a mode it does not know with a log line and nothing else. BRAKE was
+  // missing from its table, so halt silently did nothing on every aircraft. This reads
+  // the bridge's own table so the two cannot drift apart again.
+  const bridge = readFileSync(new URL("../../bridge/src/bridge.js", import.meta.url), "utf8");
+  const table = bridge.slice(bridge.indexOf("const COPTER_MODES = {"), bridge.indexOf("};", bridge.indexOf("const COPTER_MODES = {")));
+  const known = new Set([...table.matchAll(/^\s*([A-Z_]+):\s*\d+/gm)].map((m) => m[1]));
+
+  test("every mode dispatch sends is in the bridge's table", () => {
+    for (const mode of [...Object.values(MODE_FOR_VERB), "GUIDED"]) {
+      expect(known, `bridge cannot resolve mode ${mode}`).toContain(mode);
+    }
   });
 });

@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@scdrone/commands": "*",
     "@scdrone/runtime": "*",
     "maplibre-gl": "^5.0.0",

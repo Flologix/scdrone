@@ -1,8 +1,8 @@
 // The one execution path. Every order in the system — pilot gesture, agent tool call,
 // approved queue entry — passes through this function.
 //
-// It exists as a function rather than a convention because the commander process is a
-// second caller. A convention would have been re-implemented there in good faith, and
+// It exists as a function rather than a convention because there is more than one
+// caller — pilot gestures, approvals, and MCP agents, all by way of the Fleet. A convention would have been re-implemented there in good faith, and
 // the resulting divergence would be invisible: both paths would work, and they would
 // slowly stop agreeing about what is allowed.
 
@@ -58,7 +58,7 @@ export async function executeOrder(
   if (mayDispatch) {
     result = await dispatch(order.command, verdict.targets, deps.units, deps.publisher, {
       commandPrefix: deps.commandPrefix,
-    });
+    }, world);
   }
 
   const dispatched = (result?.published.length ?? 0) > 0;

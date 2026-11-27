@@ -10,7 +10,7 @@
 import type { Command, Order, UnitTarget } from "./command.js";
 import { distanceMeters } from "./geodesy.js";
 import { plan } from "./plan.js";
-import type { LatLng, Meters } from "./types.js";
+import type { LatLng, Meters, UnitId } from "./types.js";
 import { unitsById, type WorldState } from "./world.js";
 
 export type Envelope = {
@@ -90,10 +90,70 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
     };
   }
 
-  const violations: Violation[] = [];
-
   // --- Hard limits: bind everyone, including the pilot. ---
+  const violations: Violation[] = targetViolations(targets, envelope, world, command.units);
 
+  // A battery below the hard floor is not a judgement call. Refused as a violation so
+  // there is no approve button — an operator can waive the reserve, never the floor.
+  // Recovery verbs are exempt: refusing `land` on a flat battery would be the worst rule
+  // in the system.
+  if (envelope.batteryFloorPct > 0 && !RECOVERY_VERBS.has(command.verb)) {
+    for (const unit of unitsById(world, command.units)) {
+      if (unit.batteryPct < envelope.batteryFloorPct) {
+        violations.push({
+          rule: "battery_floor",
+          message:
+            `battery_floor: ${unit.id} at ${unit.batteryPct}%, hard floor is ` +
+            `${envelope.batteryFloorPct}% — land or halt only`,
+        });
+      }
+    }
+  }
+
+  if (violations.length > 0) return { kind: "violate", violations };
+
+  // --- Authority limits: legal, but need a human to say yes. ---
+
+  const reasons: Violation[] = [];
+
+  if (!RECOVERY_VERBS.has(command.verb)) {
+    for (const unit of unitsById(world, command.units)) {
+      if (unit.batteryPct < envelope.batteryReservePct) {
+        reasons.push({
+          rule: "battery_reserve",
+          message: `battery_reserve: ${unit.id} at ${unit.batteryPct}%, reserve is ${envelope.batteryReservePct}%`,
+        });
+      }
+    }
+  }
+
+  if (order.issuedBy.kind === "agent" && command.units.length > envelope.maxUnitsPerAgent) {
+    reasons.push({
+      rule: "max_units",
+      message: `max_units: agent ${order.issuedBy.agentId} commanded ${command.units.length} units, cap is ${envelope.maxUnitsPerAgent}`,
+    });
+  }
+
+  if (reasons.length > 0) return { kind: "exceeds-authority", reasons, targets };
+
+  return { kind: "pass", targets };
+}
+
+/**
+ * The hard limits that apply to a set of resolved targets: ceiling, floor, geofence and
+ * spacing. Split out of check() so a continuous order (orbit, follow) can hold every
+ * setpoint it derives to the same limits the order itself was checked against.
+ *
+ * `commanded` is the set of units the targets belong to; every other unit with a known
+ * position is an obstacle the targets must keep clear of.
+ */
+export function targetViolations(
+  targets: readonly UnitTarget[],
+  envelope: Envelope,
+  world: WorldState,
+  commanded: readonly UnitId[],
+): Violation[] {
+  const violations: Violation[] = [];
   for (const t of targets) {
     if (t.altRelM != null && t.altRelM > envelope.altCeilingM) {
       violations.push({
@@ -147,48 +207,25 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
     }
   }
 
-  // A battery below the hard floor is not a judgement call. Refused as a violation so
-  // there is no approve button — an operator can waive the reserve, never the floor.
-  // Recovery verbs are exempt: refusing `land` on a flat battery would be the worst rule
-  // in the system.
-  if (envelope.batteryFloorPct > 0 && !RECOVERY_VERBS.has(command.verb)) {
-    for (const unit of unitsById(world, command.units)) {
-      if (unit.batteryPct < envelope.batteryFloorPct) {
+
+  // Clear of everything else, too. Spacing between targets alone let `follow` send a unit
+  // onto the leader's own position, and a goto onto a parked aircraft: neither is in the
+  // order, so neither was compared. Measured against where those units are now.
+  const inOrder = new Set(commanded);
+  for (const t of placed) {
+    const altT = t.altRelM ?? currentAlt.get(t.unitId) ?? 0;
+    for (const other of world.units) {
+      if (inOrder.has(other.id) || !other.position) continue;
+      const ground = distanceMeters(t.at!.lat, t.at!.lng, other.position.lat, other.position.lng);
+      const d = Math.hypot(ground, altT - other.altRelM);
+      if (d < threshold) {
         violations.push({
-          rule: "battery_floor",
-          message:
-            `battery_floor: ${unit.id} at ${unit.batteryPct}%, hard floor is ` +
-            `${envelope.batteryFloorPct}% — land or halt only`,
+          rule: "min_spacing",
+          message: `min_spacing: ${t.unitId} would be ${d.toFixed(1)} m from ${other.id}, floor is ${envelope.minSpacingM} m`,
         });
       }
     }
   }
 
-  if (violations.length > 0) return { kind: "violate", violations };
-
-  // --- Authority limits: legal, but need a human to say yes. ---
-
-  const reasons: Violation[] = [];
-
-  if (!RECOVERY_VERBS.has(command.verb)) {
-    for (const unit of unitsById(world, command.units)) {
-      if (unit.batteryPct < envelope.batteryReservePct) {
-        reasons.push({
-          rule: "battery_reserve",
-          message: `battery_reserve: ${unit.id} at ${unit.batteryPct}%, reserve is ${envelope.batteryReservePct}%`,
-        });
-      }
-    }
-  }
-
-  if (order.issuedBy.kind === "agent" && command.units.length > envelope.maxUnitsPerAgent) {
-    reasons.push({
-      rule: "max_units",
-      message: `max_units: agent ${order.issuedBy.agentId} commanded ${command.units.length} units, cap is ${envelope.maxUnitsPerAgent}`,
-    });
-  }
-
-  if (reasons.length > 0) return { kind: "exceeds-authority", reasons, targets };
-
-  return { kind: "pass", targets };
+  return violations;
 }

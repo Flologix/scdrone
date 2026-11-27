@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "▶ docker services"
-docker compose up -d
+docker compose up -d postgres mosquitto   # the rest of compose is the all-in-Docker setup
 until docker compose exec -T postgres pg_isready -U scdrone >/dev/null 2>&1; do
   sleep 1
 done
@@ -21,30 +21,6 @@ else
   echo "  started (log: /tmp/scdrone-bridge.log)"
 fi
 
-echo "▶ commander"
-if pgrep -f "packages/commander/src/index.ts" >/dev/null; then
-  echo "  already running"
-else
-  set -a; . ./apps/web/.env.local; set +a
-  # tsx, not bare node: the workspace packages import siblings with a .js extension that
-  # resolves to .ts, which node's type stripping does not remap.
-  nohup ./node_modules/.bin/tsx packages/commander/src/index.ts \
-    > /tmp/scdrone-commander.log 2>&1 &
-  sleep 3
-  echo "  started (log: /tmp/scdrone-commander.log)"
-fi
-
-echo "▶ vLLM (agent model)"
-if pgrep -f "vllm serve" >/dev/null; then
-  echo "  already running"
-elif [ ! -x .venv-vllm/bin/vllm ]; then
-  echo "  skipped — no .venv-vllm; agents will not be able to think."
-  echo "  see scripts/vllm-up.sh to set it up."
-else
-  nohup ./scripts/vllm-up.sh > /tmp/scdrone-vllm.log 2>&1 &
-  echo "  starting (log: /tmp/scdrone-vllm.log) — first run downloads ~5 GB"
-fi
-
 echo "▶ web"
 if pgrep -f "next dev -p 3210" >/dev/null; then
   echo "  already running"
@@ -57,5 +33,6 @@ fi
 echo
 echo "ready → http://127.0.0.1:3210"
 echo
-echo "next:  ./scripts/sitl-up.sh     # simulated aircraft + the MAVProxy relay"
-echo "       node scripts/commander-smoke.mjs   # six-stage acceptance test"
+echo "next:  ./scripts/sitl-up.sh 3            # simulated aircraft + the MAVProxy relay"
+echo "       node scripts/motion-check.mjs      # every verb, measured against the plan"
+echo "       claude mcp add --transport http scdrone http://127.0.0.1:3210/api/mcp"

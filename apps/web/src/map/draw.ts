@@ -122,7 +122,7 @@ export const AGENT_COLORS = [
 ] as const;
 
 /** Stable id → colour. A hash rather than an allocation counter, so an agent keeps its
- *  colour across a commander restart. */
+ *  colour across a server restart. */
 export function agentColor(agentId: string): string {
   let h = 0;
   for (let i = 0; i < agentId.length; i++) h = (h * 31 + agentId.charCodeAt(i)) >>> 0;

@@ -8,8 +8,10 @@ Two halves to the thesis:
 1. **Direct control should feel like an RTS.** Marquee-select units, control groups,
    right-click to move, snap into formations. The interaction model is StarCraft, not a
    waypoint-list ground control station.
-2. **Agents are commanders you delegate to.** Hand a group of units an objective; the agent
-   owns them and issues orders until relieved. The human supervises by exception.
+2. **Agents fly through MCP.** Any agent that speaks the Model Context Protocol — Claude
+   Code, Marv, your own — connects to `/api/mcp` and gets the same nine verbs the mouse
+   has, plus an answer to "did it happen?". The human supervises by exception and can take
+   any unit back at any time.
 
 The long-term bet is that units carry their own edge AI, so the platform's durable job is
 **intent distribution, deconfliction, and human oversight at scale**. Waypoint resolution is
@@ -21,23 +23,79 @@ Flies real aircraft today via MAVLink, verified end to end against ArduPilot SIT
 
 ## Quick start
 
-Requires Docker, Node 22+, and — for the simulator — a built
-[ArduPilot SITL](https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html).
+Needs only Docker. Three simulated ArduPilot copters included. (Verified on Linux x86_64;
+macOS and Windows should work through Docker Desktop but have not been tried yet.)
+
+```bash
+git clone git@github.com:Marv-Agent/scdrone.git && cd scdrone
+docker compose up -d --wait     # first run builds the images (a few minutes)
+```
+
+`--wait` returns once the copters can actually arm (about 50 s from a cold start). Open
+<http://localhost:3210> (or `http://<this machine>:3210` from another computer). On the map:
+left-click or drag selects, right-click moves, middle-drag pans, and the bottom bar has
+takeoff, halt, land and the formations. A mouse is required; touch is view-only.
+
+Prove it works, from inside the running stack:
+
+```bash
+docker compose exec web node scripts/motion-check.mjs   # every verb, measured — 12/12
+docker compose exec web node scripts/mcp-check.mjs      # an MCP client flies the fleet — 12/12
+```
+
+`SITL_COUNT=5 docker compose up -d --wait` flies more copters (up to 8 are registered).
+`docker compose down` stops everything; add `-v` to also wipe the database. On Apple
+Silicon the simulator runs under x86 emulation, so it is slower to boot.
+
+A real aircraft or `scripts/virtual-drone.mjs` can send MAVLink to UDP 14550 on the
+Docker host. Stop the `sitl` service first (`docker compose stop sitl`): the bridge
+replies to whichever relay spoke last, so two relays fight over it.
+
+### Development setup
+
+For working on the code: Docker for Postgres and MQTT, the bridge and `next dev` on the
+host, and a local [ArduPilot SITL](https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html).
+Needs Node 22+.
 
 ```bash
 npm install
 cp .env.example apps/web/.env.local
 
-./scripts/dev-up.sh          # postgres, MQTT, bridge, commander, model, web
-./scripts/sitl-up.sh         # simulated aircraft + its mandatory MAVProxy relay
-node scripts/sitl-smoke.mjs  # proves HTTP → envelope → MQTT → MAVLink → vehicle
+./scripts/dev-up.sh            # postgres + MQTT in Docker; bridge and web on the host
+./scripts/sitl-up.sh 3         # three simulated aircraft + the mandatory MAVProxy relay
+node scripts/sitl-smoke.mjs    # proves HTTP → envelope → MQTT → MAVLink → vehicle
+node scripts/motion-check.mjs  # every verb, every aircraft, measured against the plan
+node scripts/mcp-check.mjs     # an MCP client flies the fleet
 ```
 
-Then open <http://127.0.0.1:3210>.
+Then open <http://127.0.0.1:3210>. Don't run this alongside the all-in-Docker stack: they
+use the same ports.
 
-Agent delegation additionally needs a local model served on an OpenAI-compatible endpoint;
-`scripts/vllm-up.sh` sets one up. `node scripts/commander-smoke.mjs` is the six-stage
-acceptance test for that half.
+### Connecting an agent
+
+```bash
+claude mcp add --transport http scdrone http://127.0.0.1:3210/api/mcp
+```
+
+Tools: `get_fleet` (every aircraft, the safety envelope), `get_order` (per-unit progress),
+and one per verb — `takeoff`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`,
+`halt`, `land`. Every verb takes an optional `wait_s` to reply only once the order has
+finished. Units can be named (`"SITL-1"`) rather than given by id. Set
+`SCDRONE_MCP_TOKEN` whenever port 3210 is reachable from anywhere but localhost.
+
+### SITL without building ArduPilot
+
+`sitl-up.sh` wants `$ARDUPILOT/build/sitl/bin/arducopter` and the default params. A
+prebuilt binary is enough:
+
+```bash
+A=~/Projects/ardupilot-sitl; mkdir -p $A/build/sitl/bin $A/Tools/autotest/default_params
+curl -fsSLo $A/build/sitl/bin/arducopter https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter
+curl -fsSLo $A/Tools/autotest/default_params/copter.parm https://raw.githubusercontent.com/ArduPilot/ardupilot/master/Tools/autotest/default_params/copter.parm
+chmod +x $A/build/sitl/bin/arducopter
+python3 -m venv ~/.local/share/mavproxy-venv && ~/.local/share/mavproxy-venv/bin/pip install mavproxy future
+ARDUPILOT=$A ./scripts/sitl-up.sh 3
+```
 
 Ports are deliberately offset (Postgres 5433, MQTT 1884, web 3210) so scdrone runs
 alongside another stack without colliding.
@@ -51,7 +109,7 @@ packages/
   commands/   pure core — vocabulary, geometry, plan(), envelope, deconfliction. Zero deps.
   runtime/    I/O layer — MQTT, Postgres, telemetry cache, dispatch, executeOrder
   bridge/     MAVLink ↔ MQTT
-  commander/  agent runtime — the only long-lived agent process
+
 apps/
   web/        Next.js — API routes and the map
 ```
@@ -63,7 +121,7 @@ Three properties hold the design together:
 downstream.
 
 **One executor, two callers.** `executeOrder()` is the only path from a command to an
-aircraft — the web route calls it for pilot gestures, the commander calls it for agent tool
+aircraft — the web routes call it, via the Fleet, for pilot gestures, approvals and agent tool
 calls. It is a function rather than a convention because a second caller would otherwise
 re-implement `check → dispatch → log` in good faith, and the divergence would be invisible.
 
@@ -86,24 +144,35 @@ authority queue for operator approval rather than being refused.
 | 2 — bridge + dispatch | ✅ a `curl` flies a SITL drone end to end |
 | 3 — kinematic model | ✅ 3D position + velocity, CPA prediction |
 | 4 — map + renderer | ✅ marquee select, control groups, right-click move, ghost preview |
-| 5 — commander runtime | ✅ delegation, event-driven wake, approval queue, ownership halos |
+| 5 — commander runtime | built, then removed in favour of MCP |
+| 6 — live link | ✅ order tracking, continuous orbit/follow, autopilot acks and reasons, MCP endpoint |
 
-491 tests. `docs/superpowers/specs/` holds the design spec, `docs/superpowers/plans/` one
-implementation plan per phase.
+Every verb is verified in SITL with three aircraft by `scripts/motion-check.mjs`: arrival
+within 0.8 m of the plan, headings within 8°, orbit circling at 5 m/s within 5 m of the
+ring, followers holding station behind a moving leader, halt stopping the group, closest
+approach never under the minimum spacing. `docs/superpowers/` holds the original design
+spec and one implementation plan per phase.
 
 ---
 
+## Before a real aircraft
+
+1. Give it a unique `SYSID_THISMAV`, and add it at `/fleet` with that sysid.
+2. Set `FS_GCS_ENABLE` on the aircraft. The platform tracks a lost link — orders go
+   `stale`, new orders for a unit it cannot see are refused — but only the autopilot can
+   bring a blind aircraft home.
+3. Move the site envelope (home, geofence, ceiling) to the real field at `/fleet`.
+4. `./scripts/live-up.sh /dev/ttyUSB0:57600` (or the aircraft's UDP/TCP endpoint).
+5. `node scripts/link-check.mjs` — telemetry-only go/no-go. Then `--commands` to prove the
+   uplink with a no-motion command while it is disarmed on the ground.
+6. First flight: `takeoff` to a low altitude, `halt`, `land`. Then the rest.
+
 ## Known limits
 
-Measured, not assumed — see `CLAUDE.md` for detail:
-
-- The agent picks verbs and parameters well but is **unreliable at judging when an objective
-  is complete**. A repeat breaker stops it after it answers the same event with the same
-  order twice; without that, one relative objective flew a simulated aircraft 493 m
-  downrange over five individually-legal orders.
-- Objectives must name a **fixed** reference. "Fly 90 m north and hold" works; "move 80 m
-  north of where you are now" is satisfied by no position at all.
-- Small models **cannot compute destination coordinates** — hence the symbolic `move` verb,
+- **Verified in SITL only.** No real airframe has flown through this yet.
+- Objectives are geometric. Zones and points of interest would let an agent be told
+  "survey the north field" rather than given coordinates.
+- Small models cannot compute destination coordinates — hence the symbolic `move` verb,
   which takes a bearing and a distance and lets `plan()` do the geodesy.
 - Touch devices can view the map but not operate it: pan is bound to the middle mouse button
   and the move order to right-click.

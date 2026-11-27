@@ -38,6 +38,55 @@ const hold = (unit: Unit, altRelM: number | null): UnitTarget => ({
   facingDeg: null,
 });
 
+/** Below this horizontal speed a leader's velocity says nothing reliable about its course. */
+const FOLLOW_COURSE_MIN_MPS = 1;
+
+/**
+ * Station-keeping slots behind a leader: a wedge with the leader at its apex.
+ *
+ * Followers never target the leader's own position. The predecessor did, which flew a
+ * single follower straight into the aircraft it was following, and put two followers on
+ * one point. The wedge is the same shape `form_up` uses, so the spacing rules that hold
+ * for a formation hold here too.
+ *
+ * The wedge faces the leader's course when it is moving. A hovering leader has no course,
+ * so the wedge faces from the followers toward it instead — they stay on the side they are
+ * already on rather than swinging around to some fixed bearing.
+ */
+function followStation(followers: readonly Unit[], leader: Unit): UnitTarget[] {
+  const anchor = requirePosition(leader);
+  const positions = followers.map(requirePosition);
+  const v = leader.velocity;
+  const course = Math.hypot(v.e, v.n) >= FOLLOW_COURSE_MIN_MPS
+    ? (Math.atan2(v.e, v.n) * 180 / Math.PI + 360) % 360
+    : (() => {
+        const from = centroidOf(positions);
+        return getBearing(from.lat, from.lng, anchor.lat, anchor.lng);
+      })();
+
+  const frame = frameAt({ lat: anchor.lat, lng: anchor.lng, altM: 0 });
+  // Slot 0 is the apex, which is the leader's; followers take the rest.
+  const slots = formationOffsets("wedge", followers.length + 1, spacingFor([leader, ...followers]))
+    .slice(1)
+    .map((body) => fromENU(frame, bodyToENU(course, body)));
+  const idx = assignSlotIndices(positions, slots.map((g) => ({ lat: g.lat, lng: g.lng })));
+
+  return followers.map((u, i) => {
+    const slot = slots[idx[i]!]!;
+    return {
+      unitId: u.id,
+      at: { lat: slot.lat, lng: slot.lng },
+      // Match the leader's altitude once it is flying. A leader still on the ground would
+      // command the followers down to it, which is a landing nobody asked for.
+      altRelM: leader.altRelM >= FOLLOW_MIN_LEADER_ALT_M ? leader.altRelM : null,
+      facingDeg: course,
+    };
+  });
+}
+
+/** A leader below this is treated as on the ground for altitude matching. */
+const FOLLOW_MIN_LEADER_ALT_M = 3;
+
 export function plan(command: Command, world: WorldState): UnitTarget[] {
   const units = unitsById(world, command.units);
   if (units.length === 0) return [];
@@ -155,9 +204,7 @@ export function plan(command: Command, world: WorldState): UnitTarget[] {
       if (command.units.includes(command.target)) {
         throw new Error(`self_follow: ${command.target} cannot follow itself`);
       }
-      const [target] = unitsById(world, [command.target]);
-      const at = requirePosition(target!);
-      return units.map((u) => ({ unitId: u.id, at, altRelM: null, facingDeg: null }));
+      return followStation(units, unitsById(world, [command.target])[0]!);
     }
 
     case "look_at": {

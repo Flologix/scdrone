@@ -3,7 +3,7 @@ import { WorldStore } from "./worldStore";
 
 const sample = (lat: number, lng: number, at: number, vel = { e: 0, n: 0, u: 0 }) => ({
   lat, lng, altRelM: 20, altMslM: null, speedMps: null, headingDeg: null,
-  batteryPct: 90, armed: true, mode: "GUIDED", ekfOk: true,
+  batteryPct: 90, armed: true, mode: "GUIDED", ekfOk: true, gpsFix: null, gpsSats: null, prearmOk: null,
   velocityENU: vel, receivedAt: at,
 });
 

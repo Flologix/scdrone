@@ -7,13 +7,13 @@ Guidance for Claude Code working in this repository.
 **scdrone** is an orchestration layer for fleets of drones and robots, driven through an RTS-style map interface. Two halves to the thesis:
 
 1. **Direct control should feel like an RTS** — marquee-select units, control groups, right-click to move, snap into formations. The interaction model is StarCraft, not a waypoint-list GCS.
-2. **Agents are commanders you delegate to** — hand a group of units an objective; the agent owns them and issues orders until relieved. The human supervises by exception.
+2. **Agents fly through MCP** — any MCP client connects to `/api/mcp` and gets the same nine verbs the mouse has, plus code-decided order progress. The human supervises by exception and can take any unit back.
 
 The long-term bet is that units carry their own edge AI, so the platform's durable job is **intent distribution, deconfliction, and human oversight at scale**. Waypoint resolution is a compatibility shim for units that can't yet think, not the main path.
 
 ### Relationship to FLAI_GCS_Version
 
-scdrone is a clean-room rebuild of `~/Projects/FLAI_GCS_Version`. That project stays in git as the archive — no feature code was deleted, it simply stopped being loaded. Roughly 6,400 of its 62,754 frontend lines were portable (~10%); the rest was four parallel AI pipelines plus adjacent products (chat/RAG, model manager, HUD/CV, wiki, developer workspace).
+scdrone is a clean-room rebuild of FLAI_GCS_Version (GitHub `FLAI_GCS_Version`; it lived at `~/Projects/FLAI_GCS_Version` on the original machine). That project stays in git as the archive — no feature code was deleted, it simply stopped being loaded. Roughly 6,400 of its 62,754 frontend lines were portable (~10%); the rest was four parallel AI pipelines plus adjacent products (chat/RAG, model manager, HUD/CV, wiki, developer workspace).
 
 ## Read these first
 
@@ -28,9 +28,10 @@ scdrone is a clean-room rebuild of `~/Projects/FLAI_GCS_Version`. That project s
 | 2 — bridge + dispatch | ✅ a `curl` flies a SITL drone end to end |
 | 3 — kinematic model | ✅ 3D position + velocity, CPA prediction, `stack` formation |
 | 4 — map + renderer | ✅ RTS map: marquee select, control groups, right-click move, ghost preview, VANTA chrome |
-| 5 — commander runtime | ✅ delegation, event-driven wake, approval queue, ownership halos |
+| 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
+| 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-Work happens on branch `feat/commands-package`. 491 tests.
+455 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -40,11 +41,32 @@ npm test          # all workspaces
 npm run typecheck
 npm run build
 
-./scripts/dev-up.sh          # docker + bridge + web
-node scripts/sitl-smoke.mjs  # five-stage acceptance test against SITL
+docker compose up -d --wait    # EVERYTHING in Docker incl. 3 SITL copters (tester path)
+./scripts/dev-up.sh            # dev path: only postgres+mosquitto in Docker, bridge + web on host
+ARDUPILOT=~/Projects/ardupilot-sitl ./scripts/sitl-up.sh 3   # prebuilt SITL; see README
+./scripts/stack-restart.sh     # restart bridge + web after changing their code
+node scripts/sitl-smoke.mjs    # five-stage acceptance test against SITL
+node scripts/motion-check.mjs  # every verb, measured against plan(), with N aircraft
+node scripts/mcp-check.mjs     # an MCP client flies the fleet
 ```
 
 Ports are deliberately offset so scdrone runs alongside a live FLAI stack: **Postgres 5433, MQTT 1884, MQTT-WS 9002, web 3210**. FLAI's dev server lives on 3111 — leave it alone.
+
+### All-in-Docker (`docker-compose.yml`, `docker/`)
+
+One `scdrone-app` image runs both the bridge and the web app (`next start`); `scdrone-sitl`
+runs N `arducopter` + one MAVProxy (`docker/sitl-entrypoint.sh`, same layout as
+`sitl-up.sh`). MAVProxy is installed `--no-deps` — its GUI deps were ~1 GB. The map's
+MQTT WebSocket URL defaults to `ws://<page host>:9002` when `NEXT_PUBLIC_MQTT_WS_URL` is
+unset (the images leave it unset), so the map works from other machines. Checks run in the
+stack with `docker compose exec web node scripts/…`.
+
+**ArduPilot's pre-arm bit lies at cold boot.** SYS_STATUS's PREARM_CHECK goes healthy ~10 s
+before ARM stops failing with "Need Position Estimate" (measured: bit at +24 s, armable at
+~+35 s). The sitl healthcheck is therefore time-based (50 s), and the check scripts wait
+for `prearm_ok` to have *held* 15 s. A real aircraft is normally powered long before
+flight, so the app itself does not second-guess the bit; the refusal still comes back
+with the autopilot's reason.
 
 ### SITL requires a MAVProxy relay
 
@@ -67,7 +89,6 @@ packages/
   commands/   pure core — zero runtime dependencies, no I/O, no clock
   runtime/    I/O layer — MQTT, Postgres, telemetry cache, dispatch
   bridge/     MAVLink ↔ MQTT, ported near-verbatim from FLAI
-  commander/  agent runtime — the only new process; owns no execution path of its own
 apps/
   web/        Next.js — API routes and the map
 ```
@@ -86,42 +107,75 @@ Three rules govern the type:
 
 `plan(command, world) → UnitTarget[]` is pure and lives in `commands`. `dispatch(targets)` does I/O and lives in `runtime`. That split is why the browser can draw a ghost preview with the *identical* function the server uses to dispatch.
 
-### One executor, two callers
+### One executor, wrapped by the Fleet
 
-`executeOrder()` in `packages/runtime` is the only path from a command to an aircraft. The
-web API route calls it for pilot gestures; the commander calls it for agent tool calls. It
+`executeOrder()` in `packages/runtime` is the only path from a command to an aircraft. It
 is a function rather than a convention because a second caller would otherwise
 re-implement `check → dispatch → log` in good faith, and the divergence would be invisible
 — both paths would work, and they would slowly stop agreeing about what is safe.
 
 **Agents may not bypass it, and neither may anything added later.**
 
-### Running the commander
+Every caller reaches it through `Fleet.execute()` (`packages/runtime/src/fleet.ts`), held
+on the web runtime singleton: pilot gestures, approvals and MCP tool calls alike. The
+Fleet adds what happens after dispatch:
 
-```bash
-set -a; . ./apps/web/.env.local; set +a
-./node_modules/.bin/tsx packages/commander/src/index.ts   # tsx, not node: .js imports resolve to .ts
-./scripts/vllm-up.sh                                      # serves the agent model on :8009
-node scripts/commander-smoke.mjs                          # six-stage acceptance
-```
+- **Progress per unit** — sent → accepted (autopilot ack) → arrived, or rejected (with the
+  autopilot's STATUSTEXT reason), refused, queued, superseded, stopped, timeout. Decided
+  by `goalReached()` in `progress.ts` from telemetry, never by a model.
+- **Continuous orders** — orbit and follow re-issue goto setpoints every second. Each tick
+  re-runs `targetViolations()` (the envelope's hard limits); a breach halts the units
+  through `execute()`, so it is audited. Setpoints themselves are not audit rows.
+- **Ownership** — the latest order that reaches a unit owns it, so the pilot always
+  preempts. An agent naming a unit another agent is flying gets `UnitsHeld`.
 
-**Restart the commander after any change to `packages/runtime` or `packages/commands`.**
-`tsx` does not hot-reload, and a stale commander will happily run code that no longer
-exists — an hour was lost to exactly that.
+### MCP
 
-### What the agent can and cannot do
+`apps/web/src/mcp.ts` + `app/api/mcp/route.ts`. Verb tools are generated from
+`commandTools()`, plus `get_fleet` and `get_order`; every verb takes `wait_s`. Orders are
+issued as `agent:mcp:<client name>`. `SCDRONE_MCP_TOKEN` gates it with a bearer token.
 
-Measured against Qwen2.5-7B-AWQ, and load-bearing for anyone extending this:
+### What models can and cannot do
 
-- It **cannot** compute destination coordinates. Asked for 80 m north it emitted 10 m, and
-  got the hemisphere sign wrong half the time. Hence the `move` verb — bearing and distance
-  are lifted straight from the objective and `plan()` does the geodesy. **Do not add a verb
-  that asks a model for a latitude.**
-- It **does not** reliably recognise that it has already met a position-relative objective,
-  even shown its own prior identical order and told to issue exactly one. The repeat
-  breaker in `agents.ts` is what stops the aircraft; without it one ran 493 m downrange.
-- Objectives should name a **fixed** reference, not "where you are now" — the latter is
-  satisfied by no position at all.
+Measured against Qwen2.5-7B-AWQ when the commander was in-process. Still load-bearing
+for anyone designing tools for agents:
+
+- A small model **cannot** compute destination coordinates. Asked for 80 m north it
+  emitted 10 m, and got the hemisphere sign wrong half the time. Hence the `move` verb.
+  **Do not add a verb that asks a model for a latitude.**
+- It **does not** reliably recognise that it has met a position-relative objective. That
+  is why order progress is computed by the Fleet and handed to the agent, not left to it.
+
+### SITL motion facts (measured 2026-11-22, ArduCopter stable SITL, 3 aircraft)
+
+- **A landed copter stays in LAND, and ArduPilot refuses to arm in LAND.** Takeoff is
+  therefore GUIDED → ARM → TAKEOFF. Arming first failed every second takeoff.
+- The bridge turns a `goto` to a grounded aircraft into a takeoff. Anything that wants to
+  turn an aircraft in place (look_at) must check it is airborne first — `dispatch()` does.
+- `goto` already carries `yaw_deg`, so look_at, orbit and follow need no new bridge
+  command handlers — they are goto setpoints with a heading.
+- **The bridge drops an unknown mode silently.** BRAKE was missing from its table, so
+  halt never worked. `dispatch.test.ts` now reads the bridge's table and fails if
+  dispatch sends a mode the bridge cannot resolve.
+- EKF_STATUS_REPORT is in the **ardupilotmega** dialect. Looked up in `common`, `ekf_ok`
+  was never published.
+- ArduPilot refuses ARM in ~0.4 s; dispatching a 3-unit takeoff takes ~2.5 s. Acks
+  routinely beat their order's registration, so the Fleet buffers and replays them.
+- A freshly booted SITL refuses to arm ("Need Position Estimate") for a while **even
+  after `ekf_ok` is true**. `prearm_ok` (SYS_STATUS's PREARM_CHECK bit, published by the
+  bridge) is the autopilot's own verdict — wait for that, not the EKF flag.
+- SITL batteries drain across runs; at the 20 % reserve every order queues for approval.
+  `./scripts/sitl-restart.sh 3` gives fresh ones.
+
+### Dev-server gotchas
+
+- **Next.js bundles `@scdrone/runtime` once per route.** The Fleet on the runtime
+  singleton comes from whichever route loaded first, so `instanceof` against a class
+  imported in another route fails. Recognise errors by name (`UnitsHeld.is()`).
+- **HMR does not replace the singleton.** Changed Fleet/runtime code is not live until the
+  web process restarts. Use `scripts/stack-restart.sh`, which kills by port owner — a
+  saved `$!` from `setsid` can name a process that already forked away, leaving the old
+  server serving old in-memory state behind new code.
 
 ### Map interaction
 

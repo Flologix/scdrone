@@ -127,3 +127,24 @@ describe("velocity", () => {
     expect(s.velocityENU).toEqual({ e: 0, n: 0, u: 0 });
   });
 });
+
+describe("gps quality", () => {
+  test("reads fix type and satellite count when the bridge reports them", () => {
+    const s = parseTelemetry(JSON.stringify({ latitude: 45, longitude: -75, gps_fix: 3, gps_sats: 11 }), 0);
+    expect(s!.gpsFix).toBe(3);
+    expect(s!.gpsSats).toBe(11);
+  });
+
+  test("leaves them null when absent, rather than claiming no fix", () => {
+    const s = parseTelemetry(JSON.stringify({ latitude: 45, longitude: -75 }), 0);
+    expect(s!.gpsFix).toBeNull();
+    expect(s!.gpsSats).toBeNull();
+  });
+});
+
+describe("pre-arm", () => {
+  test("reads the autopilot's pre-arm verdict, null when unreported", () => {
+    expect(parseTelemetry(JSON.stringify({ latitude: 1, longitude: 1, prearm_ok: false }), 0)!.prearmOk).toBe(false);
+    expect(parseTelemetry(JSON.stringify({ latitude: 1, longitude: 1 }), 0)!.prearmOk).toBeNull();
+  });
+});

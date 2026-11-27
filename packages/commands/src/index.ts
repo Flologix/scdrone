@@ -52,6 +52,7 @@ export { plan } from "./plan.js";
 
 export {
   check,
+  targetViolations,
   DEFAULT_ENVELOPE,
   type Envelope,
   type Rule,
@@ -62,14 +63,14 @@ export {
 export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
 export {
-  claim, emptyOwnership, ownerOf, release, releaseAgent, unitsOwnedBy,
-  type ClaimResult, type Ownership,
-} from "./ownership.js";
-
-export {
-  eventKey, shouldWake,
-  type AgentEvent, type AgentSnapshot, type AgentState,
-} from "./wake.js";
+  isContinuous,
+  orbitPhases,
+  orbitRateDegPerS,
+  orbitStep,
+  ORBIT_LOOKAHEAD_S,
+  ORBIT_SPEED_MPS,
+  type ContinuousCommand,
+} from "./continuous.js";
 
 export { commandTools, parseToolCall, type ToolSchema } from "./tools.js";
 

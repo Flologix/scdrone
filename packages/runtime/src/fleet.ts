@@ -1,0 +1,567 @@
+// The Fleet — executeOrder() plus everything that happens after it returns.
+//
+// executeOrder() is still the only path from a command to an aircraft; every order here
+// goes through it. What the Fleet adds is the part an order needs once it is in the air:
+//
+//   * Tracking. Each unit of each order moves through sent → accepted → arrived (or
+//     rejected, superseded, timed out), decided from autopilot acks and telemetry. A
+//     caller — the map, an MCP client — can ask "did it happen?" and get an answer that
+//     code decided rather than a model.
+//   * Continuous orders. orbit and follow are behaviours, not destinations. The Fleet
+//     re-issues their setpoints on a tick, holding every one to the envelope's hard
+//     limits, and halts the units through executeOrder if a setpoint would break one.
+//   * One owner per unit. A new order that reaches a unit supersedes whatever it was
+//     doing, including a running orbit. The pilot needs no special preemption path: their
+//     order is simply the latest.
+//
+// Setpoints for a continuous order are dispatched without a fresh audit row each. The
+// order was audited once when issued; its setpoints are that order continuing, and a row
+// per second would bury the log. They do not skip safety: each tick re-runs the same
+// hard-limit check the order passed.
+
+import {
+  distanceMeters, isContinuous, orbitPhases, orbitStep, plan, targetViolations,
+  type Command, type ContinuousCommand, type Envelope, type Issuer, type Order,
+  type TelemetrySample, type UnitTarget, type Verdict, type WorldState,
+} from "@scdrone/commands";
+import type { Pool } from "pg";
+import { dispatch } from "./dispatch.js";
+import { executeOrder, type ExecuteResult } from "./execute.js";
+import type { Publisher } from "./mqttClient.js";
+import {
+  ackIsRefusal, deadlineMs, goalReached, ORDER_ACK_COMMANDS, TERMINAL, type UnitState,
+} from "./progress.js";
+import type { UnitRecord } from "./registry.js";
+
+export type FleetDeps = {
+  pool: Pool;
+  publisher: Publisher;
+  commandPrefix: string;
+  world: () => Promise<WorldState>;
+  units: () => Promise<UnitRecord[]>;
+  envelope: () => Promise<Envelope>;
+  /** The latest raw sample for a sysid — heading, speed and mode live here, not in WorldState. */
+  sample: (sysid: number) => TelemetrySample | null;
+  now?: () => number;
+  /** Injection points for tests. */
+  execute?: typeof executeOrder;
+  send?: typeof dispatch;
+};
+
+export type UnitProgress = {
+  unitId: string;
+  state: UnitState;
+  /** Why it is in this state, when there is more to say: the ack, the autopilot's text. */
+  detail: string | null;
+  /** Metres from the order-time target, when the target is a position. */
+  distanceM: number | null;
+  /** True when this unit's telemetry has gone quiet. */
+  stale: boolean;
+  updatedAt: number;
+};
+
+export type OrderEvent = { at: number; unitId: string; kind: "ack" | "status"; text: string };
+
+export type OrderStatus = {
+  orderId: string;
+  command: Command;
+  issuedBy: Issuer;
+  issuedAt: number;
+  verdict: Verdict["kind"];
+  /** Every unit has finished, or settled into a held continuous order. */
+  done: boolean;
+  units: UnitProgress[];
+  events: OrderEvent[];
+};
+
+type Tracked = {
+  status: OrderStatus;
+  targets: Map<string, UnitTarget>;
+  deadlines: Map<string, number>;
+  /** How long each unit's deadline has been held while its telemetry was stale. */
+  paused: Map<string, number>;
+  lastTickAt: number;
+};
+
+type Task = {
+  orderId: string;
+  command: ContinuousCommand;
+  units: Set<string>;
+  phases: Map<string, number>;
+  startedAt: number | null;
+  lastSentAt: number;
+};
+
+/** Telemetry older than this marks a unit stale. */
+const STALE_MS = 3_000;
+/** Continuous setpoints go out at most this often. The bridge bursts each goto. */
+const TASK_PERIOD_MS = 1_000;
+/** An orbit starts turning once every unit is on the ring, or after this long regardless. */
+const ORBIT_START_MAX_WAIT_MS = 60_000;
+/** Orders kept in memory for status queries. The database keeps the full history. */
+const MAX_TRACKED = 500;
+/** An autopilot's explanation arriving this soon after a refusal is attached to it. */
+const STATUS_ATTACH_MS = 3_000;
+
+/** How long an ack is kept for replay onto an order still being dispatched. */
+const ACK_REPLAY_MS = 15_000;
+
+/** The most a unit's deadline is held while its telemetry is stale. */
+const MAX_BLIND_PAUSE_MS = 120_000;
+
+/** STATUSTEXT severities that are worth putting on an order: EMERGENCY..WARNING. */
+const STATUS_WORTH_SHOWING = 4;
+
+/** An agent named units another agent is flying. Refused before anything is sent or logged. */
+export class UnitsHeld extends Error {
+  override readonly name = "UnitsHeld";
+  readonly held: ReadonlyArray<{ unitId: string; agentId: string }>;
+  constructor(held: ReadonlyArray<{ unitId: string; agentId: string }>) {
+    super(`units_held: ${held.map((h) => `${h.unitId} is being flown by ${h.agentId}`).join("; ")}`);
+    this.held = held;
+  }
+
+  /**
+   * Recognise one by name, not `instanceof`. Next.js bundles this package once per route,
+   * and the Fleet on the shared singleton was built by whichever route came first — so
+   * the class a caller imports is often not the class that threw.
+   */
+  static is(err: unknown): err is UnitsHeld {
+    return err instanceof Error && err.name === "UnitsHeld" && Array.isArray((err as UnitsHeld).held);
+  }
+}
+
+export class Fleet {
+  readonly #deps: FleetDeps;
+  readonly #now: () => number;
+  readonly #execute: typeof executeOrder;
+  readonly #send: typeof dispatch;
+  readonly #orders = new Map<string, Tracked>();
+  /** unitId → the order currently responsible for it. */
+  readonly #owner = new Map<string, string>();
+  readonly #tasks = new Map<string, Task>();
+  /** Recent autopilot texts per sysid, for attaching to a refusal that follows them. */
+  readonly #recentStatus = new Map<number, { at: number; text: string }[]>();
+  /**
+   * Recent acks per sysid. ArduPilot refuses an ARM in well under a second, while
+   * dispatching a multi-unit takeoff takes seconds — so acks routinely arrive before the
+   * order that caused them is registered. They are kept briefly and replayed onto it.
+   */
+  readonly #recentAcks = new Map<number, { at: number; command: string; result: string }[]>();
+  #unitCache: UnitRecord[] = [];
+  #ticking = false;
+  #timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(deps: FleetDeps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#execute = deps.execute ?? executeOrder;
+    this.#send = deps.send ?? dispatch;
+  }
+
+  start(intervalMs = 500): void {
+    if (this.#timer) return;
+    this.#timer = setInterval(() => void this.tick().catch((e) => console.error("[fleet] tick:", e)), intervalMs);
+  }
+
+  stop(): void {
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = null;
+  }
+
+  /** Execute an order and start tracking it. The single entry point for every caller. */
+  async execute(order: Order, opts: { approved?: boolean } = {}): Promise<ExecuteResult & { status: OrderStatus }> {
+    // One agent per unit. Two agents commanding one aircraft is a failure that does not
+    // announce itself — the aircraft obeys whichever order arrived last, and each agent
+    // reads the other's moves as its own orders going wrong. The pilot is exempt: taking
+    // a unit back is exactly what supervising by exception means.
+    if (order.issuedBy.kind === "agent") {
+      const me = order.issuedBy.agentId;
+      const held = new Map(this.controllers().flatMap((c) => c.units.map((u) => [u.unitId, c.agentId] as const)));
+      const taken = order.command.units.filter((u) => held.has(u) && held.get(u) !== me);
+      if (taken.length > 0) throw new UnitsHeld(taken.map((u) => ({ unitId: u, agentId: held.get(u)! })));
+    }
+
+    const startedAt = this.#now();
+    const [world, envelope, units] = await Promise.all([
+      this.#deps.world(), this.#deps.envelope(), this.#deps.units(),
+    ]);
+    this.#unitCache = units;
+    const result = await this.#execute(order, envelope, world, {
+      pool: this.#deps.pool,
+      publisher: this.#deps.publisher,
+      units,
+      commandPrefix: this.#deps.commandPrefix,
+      ...(opts.approved ? { approved: true } : {}),
+    });
+
+    const now = this.#now();
+    const v = result.verdict;
+    const targets = new Map((v.kind === "violate" ? [] : v.targets).map((t) => [t.unitId, t]));
+    const failed = new Map(result.failed.map((f) => [f.unitId, f.error]));
+    const sentTo = new Set(result.published.map((p) => p.unitId));
+    const sysidOf = new Map(units.map((u) => [u.id, u.sysid]));
+
+    // A unit's own reasons when the messages name it (battery, spacing), else all of them
+    // — a rule like max_units is about the order as a whole.
+    const reasonsFor = (unitId: string, xs: readonly { message: string }[]) => {
+      const mine = xs.filter((x) => x.message.includes(unitId));
+      return (mine.length ? mine : xs).map((x) => x.message).join("; ");
+    };
+
+    const unitProgress: UnitProgress[] = order.command.units.map((unitId) => {
+      let state: UnitState;
+      let detail: string | null = null;
+      if (v.kind === "violate") {
+        state = "refused";
+        detail = reasonsFor(unitId, v.violations);
+      } else if (!result.dispatched) {
+        state = v.kind === "exceeds-authority" ? "queued" : "failed";
+        detail = v.kind === "exceeds-authority" ? reasonsFor(unitId, v.reasons) : failed.get(unitId) ?? null;
+      } else if (failed.has(unitId) && !sentTo.has(unitId)) {
+        state = "failed";
+        detail = failed.get(unitId)!;
+      } else {
+        state = "sent";
+      }
+      return { unitId, state, detail, distanceM: null, stale: false, updatedAt: now };
+    });
+
+    const deadlines = new Map<string, number>();
+    for (const [unitId, t] of targets) {
+      const sysid = sysidOf.get(unitId);
+      deadlines.set(unitId, now + deadlineMs(order.command, t, sysid == null ? null : this.#deps.sample(sysid)));
+    }
+
+    const status: OrderStatus = {
+      orderId: result.orderId,
+      command: order.command,
+      issuedBy: order.issuedBy,
+      issuedAt: order.issuedAt,
+      verdict: v.kind,
+      done: false,
+      units: unitProgress,
+      events: [],
+    };
+    status.done = isDone(status);
+    this.#remember({ status, targets, deadlines, paused: new Map(), lastTickAt: now });
+
+    if (result.dispatched) {
+      // This order now owns every unit it reached. Whatever owned them before is over.
+      for (const p of unitProgress) {
+        if (p.state !== "sent") continue;
+        this.#supersede(p.unitId, result.orderId, now);
+        this.#owner.set(p.unitId, result.orderId);
+      }
+      if (isContinuous(order.command)) this.#startTask(result.orderId, order.command, [...targets.values()]);
+      // Acks that beat the order's registration, replayed in arrival order.
+      for (const p of unitProgress) {
+        const sysid = sysidOf.get(p.unitId);
+        if (sysid == null) continue;
+        for (const a of this.#recentAcks.get(sysid) ?? []) {
+          if (a.at >= startedAt) this.#applyAck(sysid, p.unitId, a, a.at);
+        }
+      }
+    }
+
+    return { ...result, status: structuredClone(status) };
+  }
+
+  /** The latest status of an order, or null if it is unknown or has aged out. */
+  status(orderId: string): OrderStatus | null {
+    const t = this.#orders.get(orderId);
+    return t ? structuredClone(t.status) : null;
+  }
+
+  /** Resolve once the order is done, or after `timeoutMs` with whatever it has reached. */
+  async waitFor(orderId: string, timeoutMs: number, pollMs = 250): Promise<OrderStatus | null> {
+    const end = this.#now() + timeoutMs;
+    for (;;) {
+      const s = this.status(orderId);
+      if (!s || s.done || this.#now() >= end) return s;
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+
+  /** Continuous orders currently being held. */
+  tasks(): Array<{ orderId: string; verb: string; units: string[]; started: boolean }> {
+    return [...this.#tasks.values()].map((t) => ({
+      orderId: t.orderId, verb: t.command.verb, units: [...t.units], started: t.startedAt != null,
+    }));
+  }
+
+  /**
+   * Which agent is in control of which units: the issuer of each unit's current order,
+   * while that order is still in progress or holding a continuous behaviour. A finished
+   * order hands the unit back — nobody is flying it any more.
+   */
+  controllers(): Array<{ agentId: string; orderId: string; verb: string; units: Array<{ unitId: string; state: UnitState }> }> {
+    const byOrder = new Map<string, { agentId: string; orderId: string; verb: string; units: Array<{ unitId: string; state: UnitState }> }>();
+    for (const [unitId, orderId] of this.#owner) {
+      const s = this.#orders.get(orderId)?.status;
+      if (!s || s.issuedBy.kind !== "agent") continue;
+      const p = s.units.find((u) => u.unitId === unitId);
+      if (!p || (TERMINAL.has(p.state))) continue;
+      const entry = byOrder.get(orderId) ?? { agentId: s.issuedBy.agentId, orderId, verb: s.command.verb, units: [] };
+      entry.units.push({ unitId, state: p.state });
+      byOrder.set(orderId, entry);
+    }
+    return [...byOrder.values()];
+  }
+
+  /** The order currently responsible for a unit, if any. */
+  ownerOf(unitId: string): string | null {
+    return this.#owner.get(unitId) ?? null;
+  }
+
+  /** An autopilot COMMAND_ACK, as the bridge publishes it. */
+  onAck(sysid: number, ack: { command: string; result: string }): void {
+    if (!ORDER_ACK_COMMANDS.has(ack.command)) return;
+    const now = this.#now();
+    const recent = (this.#recentAcks.get(sysid) ?? []).filter((a) => now - a.at <= ACK_REPLAY_MS);
+    recent.push({ at: now, ...ack });
+    this.#recentAcks.set(sysid, recent);
+    const unitId = this.#unitBySysid(sysid);
+    if (unitId) this.#applyAck(sysid, unitId, ack, now);
+  }
+
+  #applyAck(sysid: number, unitId: string, ack: { command: string; result: string }, now: number): void {
+    const tracked = this.#orders.get(this.#owner.get(unitId) ?? "");
+    if (!tracked) return;
+    const p = tracked.status.units.find((u) => u.unitId === unitId);
+    if (!p || TERMINAL.has(p.state)) return;
+    // Only acks from after this order began belong to it.
+    if (now < tracked.status.issuedAt) return;
+
+    tracked.status.events.push({ at: now, unitId, kind: "ack", text: `${ack.command} → ${ack.result}` });
+    if (ackIsRefusal(ack.result)) {
+      const why = (this.#recentStatus.get(sysid) ?? []).filter((s) => now - s.at <= STATUS_ATTACH_MS).map((s) => s.text);
+      this.#set(tracked, p, "rejected", [`${ack.command} → ${ack.result}`, ...why].join(" · "), now);
+      this.#dropFromTask(unitId);
+    } else if (p.state === "sent") {
+      this.#set(tracked, p, "accepted", null, now);
+    }
+  }
+
+  /** An autopilot STATUSTEXT. Kept briefly to explain a refusal, and logged on the owning order. */
+  onStatusText(sysid: number, msg: { severity: number; text: string }): void {
+    if (msg.severity > STATUS_WORTH_SHOWING) return;
+    const now = this.#now();
+    const list = (this.#recentStatus.get(sysid) ?? []).filter((s) => now - s.at <= STATUS_ATTACH_MS);
+    list.push({ at: now, text: msg.text });
+    this.#recentStatus.set(sysid, list);
+
+    const unitId = this.#unitBySysid(sysid);
+    const tracked = unitId ? this.#orders.get(this.#owner.get(unitId) ?? "") : undefined;
+    if (!unitId || !tracked) return;
+    tracked.status.events.push({ at: now, unitId, kind: "status", text: msg.text });
+    // A refusal that arrived first gets its explanation appended when it turns up.
+    const p = tracked.status.units.find((u) => u.unitId === unitId);
+    if (p?.state === "rejected" && p.detail && !p.detail.includes(msg.text) && now - p.updatedAt <= STATUS_ATTACH_MS) {
+      p.detail = `${p.detail} · ${msg.text}`;
+    }
+  }
+
+  /** Advance every live order and continuous task. Called on a timer; safe to call by hand. */
+  async tick(): Promise<void> {
+    if (this.#ticking) return;
+    this.#ticking = true;
+    try {
+      this.#unitCache = await this.#deps.units();
+      this.#updateProgress();
+      await this.#stepTasks();
+    } finally {
+      this.#ticking = false;
+    }
+  }
+
+  // ── internals ──────────────────────────────────────────────────────────────────
+
+  #updateProgress(): void {
+    const now = this.#now();
+    for (const tracked of this.#orders.values()) {
+      if (tracked.status.done && !tracked.status.units.some((u) => u.state === "active")) continue;
+      const { command } = tracked.status;
+      for (const p of tracked.status.units) {
+        if (TERMINAL.has(p.state) || p.state === "queued") continue;
+        const sysid = this.#sysidOf(p.unitId);
+        const s = sysid == null ? null : this.#deps.sample(sysid);
+        const t = tracked.targets.get(p.unitId);
+        p.stale = !s || now - s.receivedAt > STALE_MS;
+        if (s && t?.at) p.distanceM = round1(distanceMeters(t.at.lat, t.at.lng, s.lat, s.lng));
+        if (p.state === "active") continue;
+        if (s && t && !p.stale) {
+          const reached = goalReached(command, t, s);
+          if (reached) {
+            this.#set(tracked, p, reached, null, now);
+            continue;
+          }
+        }
+        // A unit we cannot see cannot be judged, so its clock stops while it is blind —
+        // a radio dropout is not the aircraft failing the order. Only for so long: an
+        // aircraft that never comes back must still end as a timeout.
+        const deadline0 = tracked.deadlines.get(p.unitId);
+        if (deadline0 != null && p.stale) {
+          const held = tracked.paused.get(p.unitId) ?? 0;
+          const step = Math.min(now - tracked.lastTickAt, MAX_BLIND_PAUSE_MS - held);
+          if (step > 0) {
+            tracked.deadlines.set(p.unitId, deadline0 + step);
+            tracked.paused.set(p.unitId, held + step);
+          }
+        }
+        const deadline = tracked.deadlines.get(p.unitId);
+        if (deadline != null && now > deadline) {
+          this.#set(tracked, p, "timeout", p.stale ? "telemetry lost" : shortfall(command, t, s), now);
+          this.#dropFromTask(p.unitId);
+        }
+      }
+      tracked.status.done = isDone(tracked.status);
+      tracked.lastTickAt = now;
+    }
+  }
+
+  async #stepTasks(): Promise<void> {
+    if (this.#tasks.size === 0) return;
+    const now = this.#now();
+    const world = await this.#deps.world();
+    const envelope = await this.#deps.envelope();
+
+    for (const task of [...this.#tasks.values()]) {
+      if (now - task.lastSentAt < TASK_PERIOD_MS) continue;
+      const command = { ...task.command, units: [...task.units] } as ContinuousCommand;
+
+      let targets: UnitTarget[];
+      try {
+        if (command.verb === "orbit") {
+          if (task.startedAt == null) {
+            const onRing = command.units.every((id) => this.#progressOf(task.orderId, id)?.state === "active");
+            const waited = now - (this.#orders.get(task.orderId)?.status.issuedAt ?? now);
+            if (!onRing && waited < ORBIT_START_MAX_WAIT_MS) continue;
+            task.startedAt = now;
+          }
+          targets = orbitStep(command, task.phases, now - task.startedAt);
+        } else {
+          targets = plan(command, world);
+        }
+      } catch (err) {
+        // The reference is gone — a follow target that stopped reporting, typically.
+        await this.#halt(task, `stopped: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+
+      const violations = targetViolations(targets, envelope, world, command.units);
+      if (violations.length > 0) {
+        await this.#halt(task, `stopped: ${violations.map((x) => x.message).join("; ")}`);
+        continue;
+      }
+
+      task.lastSentAt = now;
+      await this.#send(command, targets, this.#unitCache, this.#deps.publisher, {
+        commandPrefix: this.#deps.commandPrefix,
+      }, world);
+    }
+  }
+
+  /** End a continuous order and stop its units — through executeOrder, so it is audited. */
+  async #halt(task: Task, reason: string): Promise<void> {
+    this.#tasks.delete(task.orderId);
+    const tracked = this.#orders.get(task.orderId);
+    const now = this.#now();
+    if (tracked) {
+      for (const p of tracked.status.units) {
+        if (task.units.has(p.unitId) && !TERMINAL.has(p.state)) this.#set(tracked, p, "stopped", reason, now);
+      }
+      tracked.status.done = isDone(tracked.status);
+    }
+    await this.execute({
+      id: crypto.randomUUID(),
+      command: { verb: "halt", units: [...task.units] },
+      issuedBy: tracked?.status.issuedBy ?? { kind: "pilot" },
+      issuedAt: now,
+    });
+  }
+
+  #startTask(orderId: string, command: ContinuousCommand, targets: UnitTarget[]): void {
+    const units = new Set(command.units);
+    this.#tasks.set(orderId, {
+      orderId,
+      command,
+      units,
+      phases: command.verb === "orbit" ? orbitPhases(targets, command.around) : new Map(),
+      startedAt: null,
+      // The initial setpoints just went out through executeOrder.
+      lastSentAt: this.#now(),
+    });
+  }
+
+  #supersede(unitId: string, byOrderId: string, now: number): void {
+    const prevId = this.#owner.get(unitId);
+    if (!prevId || prevId === byOrderId) return;
+    const prev = this.#orders.get(prevId);
+    const p = prev?.status.units.find((u) => u.unitId === unitId);
+    if (prev && p && (!TERMINAL.has(p.state) || p.state === "arrived")) {
+      // An order that already arrived is finished, not superseded — leave it alone.
+      if (p.state !== "arrived") this.#set(prev, p, "superseded", `by order ${byOrderId}`, now);
+      prev.status.done = isDone(prev.status);
+    }
+    this.#dropFromTask(unitId);
+  }
+
+  #dropFromTask(unitId: string): void {
+    for (const [id, task] of this.#tasks) {
+      if (!task.units.delete(unitId)) continue;
+      if (task.units.size === 0) this.#tasks.delete(id);
+    }
+  }
+
+  #set(tracked: Tracked, p: UnitProgress, state: UnitState, detail: string | null, now: number): void {
+    p.state = state;
+    p.detail = detail;
+    p.updatedAt = now;
+    tracked.status.done = isDone(tracked.status);
+  }
+
+  #progressOf(orderId: string, unitId: string): UnitProgress | undefined {
+    return this.#orders.get(orderId)?.status.units.find((u) => u.unitId === unitId);
+  }
+
+  #remember(t: Tracked): void {
+    this.#orders.set(t.status.orderId, t);
+    while (this.#orders.size > MAX_TRACKED) {
+      const oldest = this.#orders.keys().next().value!;
+      this.#orders.delete(oldest);
+    }
+  }
+
+  #sysidOf(unitId: string): number | null {
+    return this.#unitCache.find((u) => u.id === unitId)?.sysid ?? null;
+  }
+
+  #unitBySysid(sysid: number): string | null {
+    return this.#unitCache.find((u) => u.sysid === sysid)?.id ?? null;
+  }
+}
+
+function isDone(s: OrderStatus): boolean {
+  return s.units.every((u) => TERMINAL.has(u.state) || u.state === "active" || u.state === "queued");
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** What a timed-out unit was short of, in the terms of its order. */
+function shortfall(command: Command, t: UnitTarget | undefined, s: TelemetrySample | null): string | null {
+  if (!s || !t) return null;
+  const alt = s.altRelM ?? 0;
+  switch (command.verb) {
+    case "takeoff":
+    case "land":
+      return `at ${round1(alt)} m, wanted ${t.altRelM ?? 0} m${s.armed ? "" : " — not armed"}`;
+    case "halt":
+      return `still moving at ${round1(s.speedMps ?? 0)} m/s`;
+    case "look_at":
+      return `heading ${round1(s.headingDeg ?? 0)}°, wanted ${round1(t.facingDeg ?? 0)}°`;
+    default:
+      return t.at ? `${round1(distanceMeters(t.at.lat, t.at.lng, s.lat, s.lng))} m short` : null;
+  }
+}
+

@@ -74,7 +74,7 @@ else
   echo "▶ relay (one MAVProxy, $COUNT masters → udp:127.0.0.1:$BRIDGE_PORT)"
   # shellcheck disable=SC2086
   setsid nohup mavproxy.py $MASTERS \
-    --out="udp:127.0.0.1:$BRIDGE_PORT" --daemon \
+    --out="udp:127.0.0.1:$BRIDGE_PORT" --daemon --state-basedir=/tmp/scdrone-mavproxy \
     > /tmp/scdrone-mavproxy.log 2>&1 < /dev/null &
   sleep 4
 fi

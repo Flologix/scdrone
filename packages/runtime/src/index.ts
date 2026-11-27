@@ -31,3 +31,5 @@ export {
   loadPendingOrder, loadPendingOrders, loadRecentOrders, orderLogRow, setApproval, writeOrder,
   type LoggedOrder, type OrderRow, type PendingOrder,
 } from "./orders.js";
+export { Fleet, UnitsHeld, type FleetDeps, type OrderEvent, type OrderStatus, type UnitProgress } from "./fleet.js";
+export { goalReached, TERMINAL, type UnitState } from "./progress.js";

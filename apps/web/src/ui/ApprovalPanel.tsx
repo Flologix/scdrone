@@ -5,7 +5,7 @@
 // always present stops being read.
 
 import { agentColor } from "../map/draw";
-import type { PendingApproval } from "../world/useAgents";
+import type { PendingApproval } from "../world/useFleet";
 
 export type ApprovalPanelProps = {
   pending: readonly PendingApproval[];

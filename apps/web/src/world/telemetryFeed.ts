@@ -11,7 +11,11 @@ import type { WorldStore } from "./worldStore";
 
 export type FeedHandle = { stop: () => void };
 
-const WS_URL = process.env.NEXT_PUBLIC_MQTT_WS_URL ?? "ws://127.0.0.1:9002";
+// Unset means "the broker is on the machine serving this page", which is true for the
+// Docker setup and lets it work from another computer on the network, not just localhost.
+const WS_URL =
+  process.env.NEXT_PUBLIC_MQTT_WS_URL ??
+  (typeof location === "undefined" ? "ws://127.0.0.1:9002" : `ws://${location.hostname}:9002`);
 const TOPIC = `${process.env.NEXT_PUBLIC_MQTT_TELEMETRY_PREFIX ?? "telemetry/drone"}/+`;
 
 export async function startTelemetryFeed(

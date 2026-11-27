@@ -32,22 +32,27 @@ by never making that explicit.
 
 ## 2. Process topology
 
-Four processes, all localhost.
+Three processes of ours, plus the broker and the database.
 
 ```
-┌──────────────┐    HTTP     ┌──────────────┐
-│   Next.js    │◄───────────►│  commander   │   (Plan 5 — not built yet)
-│  apps/web    │             │   runtime    │
-└──────┬───────┘             └──────┬───────┘
-       │                            │
-       │   ┌────────────────────────┴──────┐
-       └──►│    MQTT broker (mosquitto)    │◄──── bridge ◄──── ArduPilot
-           └───────────────────────────────┘     UDP :14550
-                        │
-              ┌─────────┴─────────┐
-              │    PostgreSQL     │
-              └───────────────────┘
+ browser (map) ──HTTP──┐
+                       ▼
+ MCP agent ──HTTP──► Next.js apps/web ── Fleet ── executeOrder()
+ (Claude Code,         │  /api/command, /api/mcp, /api/orders/<id>
+  Marv, …)             │
+                       ▼
+           ┌───────────────────────────────┐
+           │    MQTT broker (mosquitto)    │◄──── bridge ◄──── ArduPilot
+           └───────────────────────────────┘     UDP :14550 or serial
+                       │
+             ┌─────────┴─────────┐
+             │    PostgreSQL     │
+             └───────────────────┘
 ```
+
+Agents are external. There was an in-process commander (a local 7B on vLLM); it was
+removed in favour of an MCP endpoint, so any agent that speaks MCP can fly the fleet and
+the platform's job narrows to what it is actually for — execution, safety, tracking.
 
 Ports are offset so scdrone runs alongside a live FLAI stack: **Postgres 5433, MQTT 1884,
 MQTT-over-WebSocket 9002, web 3210.**
@@ -359,7 +364,9 @@ tool for answering "why did it do that" after a flight.
 
 Every order lands here — including refusals, with the violated rule.
 
-`control_groups` and `agents` arrive with Plans 4 and 5.
+Order *progress* — sent, accepted, arrived, rejected — is tracked in memory by the Fleet
+(`packages/runtime/src/fleet.ts`) from autopilot acks and telemetry, and served at
+`/api/orders/<id>`. The audit log records what was decided; the Fleet records what happened.
 
 ---
 
@@ -374,10 +381,15 @@ Most of the weight sits in `packages/commands`, because it is pure — `plan()`,
 `formationGeometry.test.ts`, `plan.test.ts`, `envelope.test.ts`. They were written before
 the refactors that later moved underneath them. If one breaks, the refactor is wrong.
 
-**The acceptance test is a flight.** `scripts/sitl-smoke.mjs` drives a real ArduPilot SITL
-instance through five stages — telemetry, an illegal-altitude refusal, takeoff, a 60 m
-move, and landing — entirely over HTTP. Unit tests say the code does what the tests say;
-this says the aircraft does what the operator asked.
+**The acceptance tests are flights.** Unit tests say the code does what the tests say;
+these say the aircraft does what the operator asked.
+
+- `scripts/sitl-smoke.mjs` — one aircraft, five stages, the chain end to end.
+- `scripts/motion-check.mjs` — every verb with every aircraft at once, each measured
+  against the plan: arrival within 2.5 m, headings within 10°, orbit actually circling,
+  followers on station, halt actually stopping, and closest approach over the whole run.
+- `scripts/mcp-check.mjs` — a real MCP client flies the fleet through `/api/mcp`,
+  including a second agent being refused and the pilot taking a unit back.
 
 ---
 
@@ -396,9 +408,10 @@ appears healthy nor flies a phantom trajectory into the conflict predictor. Unkn
 altitude counts as co-altitude in deconfliction. The system's silence never reads as
 permission.
 
-**The pilot always preempts.** A human order on an agent-owned unit revokes that
-ownership immediately, no negotiation. One rule eliminates the entire class of
-operator-versus-agent contention.
+**The pilot always preempts; agents never do.** Every unit belongs to the latest order
+that reached it, so a pilot order simply supersedes an agent's — orbit and follow
+included. An agent naming a unit another agent is flying is refused before anything is
+sent. Two rules eliminate operator-versus-agent and agent-versus-agent contention.
 
 ---
 
@@ -406,11 +419,9 @@ operator-versus-agent contention.
 
 | | |
 |---|---|
-| **Map and renderer** | Planned in detail (`docs/superpowers/plans/2026-08-19-map-renderer.md`), not started. MapLibre + a canvas unit layer; units never touch React. |
-| **Commander runtime** | Plan 5. Agent delegation, event-driven wake, the approval queue. |
-| `control_groups`, `agents` tables | With the plans above. |
-| Zones, POIs, coverage patterns | Deferred; they are the agent's context substrate and return once agents exist. |
-| Cloud model providers | The abstraction is one interface with one implementation. |
+| Zones, POIs, coverage patterns | Deferred; they would give agents richer objectives than geometry. |
+| A live aircraft | Verified against SITL only. The bridge already has a serial mode for a telemetry radio. |
+| `control_groups` table | Groups are client-side (1–9) for now. |
 | Multi-user, AppImage packaging | Not yet. |
 
 The basemap currently uses Esri satellite tiles, which requires internet and is at odds

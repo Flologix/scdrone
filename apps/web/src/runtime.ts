@@ -12,7 +12,7 @@
 // larger scale: two web replicas must not collide either.
 
 import {
-  TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadSiteEnvelope,
+  Fleet, TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadSiteEnvelope,
   loadUnits, parseTelemetry, readConfig,
   type Config, type MqttLike, type Publisher, type UnitRecord,
 } from "@scdrone/runtime";
@@ -32,6 +32,12 @@ type Runtime = {
    * values remain the fallback for a database with no site row.
    */
   envelope: () => Promise<Envelope>;
+  /**
+   * Every order goes through here: pilot gestures, approvals, MCP tool calls. It wraps
+   * executeOrder() with tracking and continuous orders, and lives on this singleton
+   * because both need the one telemetry stream this process already holds.
+   */
+  fleet: Fleet;
 };
 
 const KEY = Symbol.for("scdrone.runtime");
@@ -45,26 +51,46 @@ async function start(): Promise<Runtime> {
 
   const clientId = `scdrone-web-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   const client: MqttLike = await connect(config.mqttUrl, clientId);
-  client.subscribe(`${config.telemetryPrefix}/+`, { qos: 0 }, (err) => {
-    if (err) console.error("[runtime] telemetry subscribe failed:", err.message);
-  });
+  // Position on `<prefix>/<sysid>`, discrete events (acks, autopilot text) one level down.
+  client.subscribe(
+    [`${config.telemetryPrefix}/+`, `${config.telemetryPrefix}/+/ack`, `${config.telemetryPrefix}/+/status`],
+    { qos: 1 },
+    (err) => { if (err) console.error("[runtime] telemetry subscribe failed:", err.message); },
+  );
+  // Assigned below; messages can only arrive after connect() resolved, by which point it is.
+  let fleet: Fleet | null = null;
   client.on("message", ((topic: string, payload: Buffer) => {
-    const sysid = Number(topic.split("/").pop());
+    const rest = topic.slice(config.telemetryPrefix.length + 1).split("/");
+    const sysid = Number(rest[0]);
     if (!Number.isInteger(sysid)) return;
-    const sample = parseTelemetry(payload.toString(), Date.now());
-    if (sample) cache.put(sysid, sample);
+    if (rest.length === 1) {
+      const sample = parseTelemetry(payload.toString(), Date.now());
+      if (sample) cache.put(sysid, sample);
+      return;
+    }
+    let body: Record<string, unknown>;
+    try { body = JSON.parse(payload.toString()); } catch { return; }
+    if (rest[1] === "ack" && typeof body.command === "string" && typeof body.result === "string") {
+      fleet?.onAck(sysid, { command: body.command, result: body.result });
+    } else if (rest[1] === "status" && typeof body.text === "string") {
+      fleet?.onStatusText(sysid, { severity: Number(body.severity ?? 6), text: body.text });
+    }
   }) as never);
 
   const units = () => loadUnits(pool);
+  const publisher = createPublisher(client);
+  const world = async () => buildWorldState(await units(), cache, Date.now());
+  const envelope = () => loadSiteEnvelope(pool, config.envelope);
 
-  return {
-    config,
-    publisher: createPublisher(client),
-    cache,
-    units,
-    world: async () => buildWorldState(await units(), cache, Date.now()),
-    envelope: () => loadSiteEnvelope(pool, config.envelope),
-  };
+  const f = new Fleet({
+    pool, publisher, commandPrefix: config.commandPrefix,
+    world, units, envelope,
+    sample: (sysid) => cache.get(sysid),
+  });
+  f.start();
+  fleet = f;
+
+  return { config, publisher, cache, units, world, envelope, fleet: f };
 }
 
 /** Named `getRuntime`, not `runtime`: Next.js route segments reserve `runtime` as a

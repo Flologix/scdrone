@@ -37,7 +37,8 @@ export function createPublisher(client: MqttLike): Publisher {
           reject(new Error(`mqtt_disconnected: cannot publish to ${topic}`));
           return;
         }
-        client.publish(topic, JSON.stringify(payload), { qos: 0 }, (err) => {
+        // QoS 1: a command lost to a dropped packet must be retried, not silently gone.
+        client.publish(topic, JSON.stringify(payload), { qos: 1 }, (err) => {
           if (err) reject(new Error(`mqtt_publish_failed: ${topic}: ${err.message}`));
           else resolve();
         });

@@ -17,6 +17,12 @@ describe("public surface", () => {
     expect(api.DEFAULT_ENVELOPE).toBeDefined();
   });
 
+  test("exports the continuous-verb steppers", () => {
+    expect(api.isContinuous).toBeTypeOf("function");
+    expect(api.orbitStep).toBeTypeOf("function");
+    expect(api.targetViolations).toBeTypeOf("function");
+  });
+
   test("exports deconfliction", () => {
     expect(api.deconflict).toBeTypeOf("function");
   });

@@ -1,0 +1,386 @@
+import { describe, expect, test } from "vitest";
+import {
+  distanceMeters, plan, type Command, type Envelope, type Order, type TelemetrySample, type WorldState,
+} from "@scdrone/commands";
+import type { Pool } from "pg";
+import { Fleet, UnitsHeld } from "./fleet.js";
+import type { executeOrder } from "./execute.js";
+import type { dispatch } from "./dispatch.js";
+import type { UnitRecord } from "./registry.js";
+
+const HOME = { lat: 45.4215, lng: -75.6972 };
+const ENV: Envelope = {
+  home: HOME, geofenceRadiusM: 1000, altCeilingM: 120, altFloorM: 0, minSpacingM: 5,
+  batteryReservePct: 20, batteryFloorPct: 5, maxUnitsPerAgent: 12,
+};
+
+/** A small world the test mutates: positions are what the fake telemetry reports. */
+function harness(positions: Record<string, { lat: number; lng: number; alt?: number }>) {
+  let now = 1_000_000;
+  const units: UnitRecord[] = Object.keys(positions).map((id, i) => ({
+    id, name: id, sysid: i + 1, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+  }) as UnitRecord);
+  const samples = new Map<number, TelemetrySample>();
+  const report = (id: string, p: { lat: number; lng: number; alt?: number; speed?: number; heading?: number; armed?: boolean }) => {
+    const sysid = units.find((u) => u.id === id)!.sysid;
+    samples.set(sysid, {
+      lat: p.lat, lng: p.lng, altRelM: p.alt ?? 20, altMslM: null, speedMps: p.speed ?? 0,
+      velocityENU: { e: 0, n: 0, u: 0 }, headingDeg: p.heading ?? 0, batteryPct: 90,
+      armed: p.armed ?? true, mode: "GUIDED", ekfOk: true, gpsFix: 3, gpsSats: 12, prearmOk: true, receivedAt: now,
+    });
+  };
+  for (const [id, p] of Object.entries(positions)) report(id, p);
+
+  const world = (): WorldState => ({
+    nowMs: now,
+    units: units.map((u) => {
+      // A unit with no sample is in the world but unplaced, as buildWorldState does it.
+      const s = samples.get(u.sysid);
+      return {
+        id: u.id, name: u.name, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+        position: s ? { lat: s.lat, lng: s.lng } : null, altRelM: s?.altRelM ?? 0,
+        velocity: { e: 0, n: 0, u: 0 }, batteryPct: 90, armed: s?.armed ?? false, lastTelemetryAt: s?.receivedAt ?? 0,
+      };
+    }),
+  });
+
+  const executed: Order[] = [];
+  let seq = 0;
+  // A faithful-enough executeOrder: real plan(), every unit published.
+  const execute = (async (order: Order, _env: Envelope, w: WorldState) => {
+    executed.push(order);
+    const targets = plan(order.command, w);
+    return {
+      orderId: `o${++seq}`,
+      verdict: { kind: "pass", targets },
+      dispatched: true,
+      published: order.command.units.map((unitId) => ({ unitId, topic: "t" })),
+      failed: [],
+    };
+  }) as unknown as typeof executeOrder;
+
+  const sent: Array<{ verb: string; targets: { unitId: string; at: { lat: number; lng: number } | null }[] }> = [];
+  const send = (async (command: Command, targets: readonly { unitId: string; at: { lat: number; lng: number } | null }[]) => {
+    sent.push({ verb: command.verb, targets: [...targets] });
+    return { published: [], failed: [] };
+  }) as unknown as typeof dispatch;
+
+  const fleet = new Fleet({
+    pool: {} as Pool,
+    publisher: { publishJson: async () => {}, isConnected: () => true },
+    commandPrefix: "gcs/commands",
+    world: async () => world(),
+    units: async () => units,
+    envelope: async () => ENV,
+    sample: (sysid) => samples.get(sysid) ?? null,
+    now: () => now,
+    execute,
+    send,
+  });
+
+  const order = (command: Command): Order => ({ id: "x", command, issuedBy: { kind: "agent", agentId: "mcp:test" }, issuedAt: now });
+  return {
+    fleet, report, executed, sent, order,
+    advance: (ms: number) => { now += ms; for (const [sysid, s] of samples) samples.set(sysid, { ...s, receivedAt: now }); },
+    sysid: (id: string) => units.find((u) => u.id === id)!.sysid,
+    samples,
+    now: () => now,
+  };
+}
+
+const A = { lat: 45.4215, lng: -75.6972 };
+const B = { lat: 45.4215, lng: -75.6962 };
+
+describe("order tracking", () => {
+  test("sent → accepted on an ack → arrived when telemetry shows the goal met", async () => {
+    const h = harness({ a: A });
+    const dest = { lat: 45.4225, lng: -75.6972 };
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: dest }));
+    expect(r.status.units[0]!.state).toBe("sent");
+    expect(r.status.done).toBe(false);
+
+    await h.fleet.tick();
+    h.fleet.onAck(h.sysid("a"), { command: "DO_SET_MODE", result: "ACCEPTED" });
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("accepted");
+
+    // Moving, close but not still: not arrived yet.
+    h.report("a", { ...dest, speed: 4 });
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("accepted");
+
+    h.report("a", dest);
+    await h.fleet.tick();
+    const s = h.fleet.status(r.orderId)!;
+    expect(s.units[0]!.state).toBe("arrived");
+    expect(s.done).toBe(true);
+  });
+
+  test("an ack that arrives before the order is registered is not lost", async () => {
+    // ArduPilot refuses an ARM in ~0.4 s; a three-unit takeoff takes seconds to dispatch.
+    const h = harness({ a: { ...A, alt: 0 } });
+    // Not awaited yet: the refusal lands while execute() is still in flight.
+    const pending = h.fleet.execute(h.order({ verb: "takeoff", units: ["a"], alt: 20 }));
+    h.fleet.onStatusText(h.sysid("a"), { severity: 3, text: "PreArm: Need Position Estimate" });
+    h.fleet.onAck(h.sysid("a"), { command: "COMPONENT_ARM_DISARM", result: "FAILED" });
+    const r = await pending;
+    const u = h.fleet.status(r.orderId)!.units[0]!;
+    expect(u.state).toBe("rejected");
+    expect(u.detail).toContain("Need Position Estimate");
+  });
+
+  test("a takeoff that times out says how high it got, not how far", async () => {
+    const h = harness({ a: { ...A, alt: 0 } });
+    const r = await h.fleet.execute(h.order({ verb: "takeoff", units: ["a"], alt: 20 }));
+    h.report("a", { ...A, alt: 0, armed: false });
+    h.advance(120_000);
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.detail).toBe("at 0 m, wanted 20 m — not armed");
+  });
+
+  test("ignores acks for the bridge's own housekeeping", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    await h.fleet.tick();
+    h.fleet.onAck(h.sysid("a"), { command: "GET_HOME_POSITION", result: "FAILED" });
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("sent");
+  });
+
+  test("a refused ARM rejects the order, with the autopilot's reason attached", async () => {
+    const h = harness({ a: { ...A, alt: 0 } });
+    const r = await h.fleet.execute(h.order({ verb: "takeoff", units: ["a"], alt: 20 }));
+    await h.fleet.tick();
+    h.fleet.onStatusText(h.sysid("a"), { severity: 3, text: "Arm: Land mode not armable" });
+    h.fleet.onAck(h.sysid("a"), { command: "COMPONENT_ARM_DISARM", result: "FAILED" });
+    const u = h.fleet.status(r.orderId)!.units[0]!;
+    expect(u.state).toBe("rejected");
+    expect(u.detail).toContain("COMPONENT_ARM_DISARM → FAILED");
+    expect(u.detail).toContain("Land mode not armable");
+  });
+
+  test("the reason is attached even when it arrives just after the refusal", async () => {
+    const h = harness({ a: { ...A, alt: 0 } });
+    const r = await h.fleet.execute(h.order({ verb: "takeoff", units: ["a"], alt: 20 }));
+    await h.fleet.tick();
+    h.fleet.onAck(h.sysid("a"), { command: "COMPONENT_ARM_DISARM", result: "FAILED" });
+    h.fleet.onStatusText(h.sysid("a"), { severity: 3, text: "PreArm: GPS not healthy" });
+    expect(h.fleet.status(r.orderId)!.units[0]!.detail).toContain("GPS not healthy");
+  });
+
+  test("a later order supersedes an unfinished one", async () => {
+    const h = harness({ a: A });
+    const first = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    const second = await h.fleet.execute(h.order({ verb: "halt", units: ["a"] }));
+    expect(h.fleet.status(first.orderId)!.units[0]!.state).toBe("superseded");
+    expect(h.fleet.status(first.orderId)!.done).toBe(true);
+    expect(h.fleet.ownerOf("a")).toBe(second.orderId);
+  });
+
+  test("an order that already arrived stays arrived when the next one comes", async () => {
+    const h = harness({ a: A });
+    const dest = { lat: 45.4225, lng: -75.6972 };
+    const first = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: dest }));
+    h.report("a", dest);
+    await h.fleet.tick();
+    await h.fleet.execute(h.order({ verb: "halt", units: ["a"] }));
+    expect(h.fleet.status(first.orderId)!.units[0]!.state).toBe("arrived");
+  });
+
+  test("times out when the deadline passes, saying how far short it was", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    h.advance(10 * 60_000);
+    await h.fleet.tick();
+    const u = h.fleet.status(r.orderId)!.units[0]!;
+    expect(u.state).toBe("timeout");
+    expect(u.detail).toMatch(/m short/);
+  });
+
+  test("marks a unit stale when its telemetry stops", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    const s = h.samples.get(h.sysid("a"))!;
+    h.advance(5_000);
+    h.samples.set(h.sysid("a"), s); // the old sample, never refreshed
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.stale).toBe(true);
+  });
+
+  test("the deadline holds while the unit is blind, then resumes", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    const frozen = h.samples.get(h.sysid("a"))!;
+    // 60 s of silence, ticked through: the deadline must not run out underneath it.
+    for (let i = 0; i < 60; i++) {
+      h.advance(1_000);
+      h.samples.set(h.sysid("a"), frozen);
+      await h.fleet.tick();
+    }
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("sent");
+    // The link comes back and the aircraft arrives.
+    h.report("a", { lat: 45.4225, lng: -75.6972 });
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("arrived");
+  });
+
+  test("an aircraft that never comes back still times out", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: { lat: 45.4225, lng: -75.6972 } }));
+    const frozen = h.samples.get(h.sysid("a"))!;
+    for (let i = 0; i < 400; i++) {
+      h.advance(1_000);
+      h.samples.set(h.sysid("a"), frozen);
+      await h.fleet.tick();
+    }
+    const u = h.fleet.status(r.orderId)!.units[0]!;
+    expect(u.state).toBe("timeout");
+    expect(u.detail).toBe("telemetry lost");
+  });
+
+  test("look_at arrives when the heading matches", async () => {
+    const h = harness({ a: A });
+    const r = await h.fleet.execute(h.order({ verb: "look_at", units: ["a"], at: { lat: 45.4215, lng: -75.6872 } }));
+    h.report("a", { ...A, heading: 30 });
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("sent");
+    h.report("a", { ...A, heading: 88 });
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("arrived");
+  });
+});
+
+describe("continuous orders", () => {
+  test("an orbit waits for every unit to reach the ring, then circles on it", async () => {
+    const h = harness({ a: A, b: B });
+    const around = { lat: 45.4230, lng: -75.6967 };
+    const r = await h.fleet.execute(h.order({ verb: "orbit", units: ["a", "b"], around, radius: 40 }));
+    h.advance(1_500);
+    await h.fleet.tick();
+    expect(h.sent).toHaveLength(0); // not on the ring yet
+
+    for (const t of r.status.units) {
+      const target = (r.verdict as { targets: { unitId: string; at: { lat: number; lng: number } }[] }).targets
+        .find((x) => x.unitId === t.unitId)!;
+      h.report(t.unitId, target.at);
+    }
+    h.advance(1_500);
+    await h.fleet.tick(); // both active → started
+    expect(h.fleet.status(r.orderId)!.units.every((u) => u.state === "active")).toBe(true);
+    expect(h.fleet.status(r.orderId)!.done).toBe(true);
+    h.advance(1_500);
+    await h.fleet.tick();
+    expect(h.sent.length).toBeGreaterThan(0);
+    for (const s of h.sent) {
+      for (const t of s.targets) {
+        expect(distanceMeters(around.lat, around.lng, t.at!.lat, t.at!.lng)).toBeCloseTo(40, 0);
+      }
+    }
+  });
+
+  test("a new order on a unit ends the orbit for it", async () => {
+    const h = harness({ a: A });
+    const around = { lat: 45.4230, lng: -75.6967 };
+    await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around, radius: 40 }));
+    expect(h.fleet.tasks()).toHaveLength(1);
+    await h.fleet.execute(h.order({ verb: "halt", units: ["a"] }));
+    expect(h.fleet.tasks()).toHaveLength(0);
+    h.advance(70_000);
+    await h.fleet.tick();
+    expect(h.sent).toHaveLength(0);
+  });
+
+  test("follow re-issues the station as the leader moves", async () => {
+    const h = harness({ lead: A, f: { lat: 45.4210, lng: -75.6972 } });
+    await h.fleet.execute(h.order({ verb: "follow", units: ["f"], target: "lead" }));
+    const moved = { lat: 45.4235, lng: -75.6972 };
+    h.report("lead", moved);
+    h.advance(1_500);
+    await h.fleet.tick();
+    const last = h.sent.at(-1)!.targets[0]!;
+    const d = distanceMeters(moved.lat, moved.lng, last.at!.lat, last.at!.lng);
+    expect(d).toBeGreaterThanOrEqual(5);
+    expect(d).toBeLessThan(40);
+  });
+
+  test("a follow that would leave the geofence is stopped and the unit halted, through the executor", async () => {
+    const h = harness({ lead: A, f: { lat: 45.4210, lng: -75.6972 } });
+    const r = await h.fleet.execute(h.order({ verb: "follow", units: ["f"], target: "lead" }));
+    // The leader is flown (by someone) well outside the fence.
+    h.report("lead", { lat: 45.4415, lng: -75.6972 });
+    h.advance(1_500);
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("stopped");
+    expect(h.fleet.status(r.orderId)!.units[0]!.detail).toMatch(/geofence/);
+    expect(h.executed.at(-1)!.command).toEqual({ verb: "halt", units: ["f"] });
+    expect(h.fleet.tasks()).toHaveLength(0);
+  });
+
+  test("a follow whose leader vanishes from the world is stopped", async () => {
+    const h = harness({ lead: A, f: { lat: 45.4210, lng: -75.6972 } });
+    const r = await h.fleet.execute(h.order({ verb: "follow", units: ["f"], target: "lead" }));
+    h.samples.delete(h.sysid("lead"));
+    h.advance(1_500);
+    await h.fleet.tick();
+    expect(h.fleet.status(r.orderId)!.units[0]!.state).toBe("stopped");
+    expect(h.fleet.status(r.orderId)!.units[0]!.detail).toMatch(/no_position: lead/);
+    expect(h.fleet.tasks()).toHaveLength(0);
+  });
+});
+
+describe("controllers", () => {
+  test("an agent controls its units while its order is live, and not after", async () => {
+    const h = harness({ a: A });
+    const dest = { lat: 45.4225, lng: -75.6972 };
+    await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: dest }));
+    expect(h.fleet.controllers()).toEqual([
+      expect.objectContaining({ agentId: "mcp:test", verb: "goto", units: [{ unitId: "a", state: "sent" }] }),
+    ]);
+    h.report("a", dest);
+    await h.fleet.tick();
+    expect(h.fleet.controllers()).toEqual([]);
+  });
+
+  test("a pilot order takes the unit back from the agent", async () => {
+    const h = harness({ a: A });
+    await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around: { lat: 45.4230, lng: -75.6967 }, radius: 40 }));
+    expect(h.fleet.controllers()).toHaveLength(1);
+    await h.fleet.execute({ id: "p", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+    expect(h.fleet.controllers()).toEqual([]);
+  });
+});
+
+describe("one agent per unit", () => {
+  test("an agent cannot take a unit another agent is flying", async () => {
+    const h = harness({ a: A });
+    await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around: { lat: 45.4230, lng: -75.6967 }, radius: 40 }));
+    const other: Order = { id: "y", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "agent", agentId: "mcp:other" }, issuedAt: h.now() };
+    await expect(h.fleet.execute(other)).rejects.toThrow(/units_held: a is being flown by mcp:test/);
+    expect(h.executed).toHaveLength(1); // nothing sent for the refused one
+  });
+
+  test("UnitsHeld is recognisable without instanceof, for a second copy of the class", async () => {
+    const h = harness({ a: A });
+    await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around: { lat: 45.4230, lng: -75.6967 }, radius: 40 }));
+    const other: Order = { id: "y", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "agent", agentId: "mcp:other" }, issuedAt: h.now() };
+    const err = await h.fleet.execute(other).catch((e: unknown) => e);
+    // What another bundle sees: same shape, different prototype.
+    const foreign = Object.assign(new Error((err as Error).message), { name: "UnitsHeld", held: (err as { held: unknown }).held });
+    expect(UnitsHeld.is(foreign)).toBe(true);
+    expect(UnitsHeld.is(new Error("units_held: x"))).toBe(false);
+  });
+
+  test("the same agent can re-task its own units", async () => {
+    const h = harness({ a: A });
+    await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around: { lat: 45.4230, lng: -75.6967 }, radius: 40 }));
+    await expect(h.fleet.execute(h.order({ verb: "halt", units: ["a"] }))).resolves.toBeDefined();
+  });
+
+  test("a unit is free again once the other agent's order has finished", async () => {
+    const h = harness({ a: A });
+    const dest = { lat: 45.4225, lng: -75.6972 };
+    await h.fleet.execute(h.order({ verb: "goto", units: ["a"], at: dest }));
+    h.report("a", dest);
+    await h.fleet.tick();
+    const other: Order = { id: "y", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "agent", agentId: "mcp:other" }, issuedAt: h.now() };
+    await expect(h.fleet.execute(other)).resolves.toBeDefined();
+  });
+});

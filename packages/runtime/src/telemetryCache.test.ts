@@ -5,7 +5,7 @@ import type { TelemetrySample } from "@scdrone/commands";
 const sample = (lat: number, at: number): TelemetrySample => ({
   lat, lng: -75, altRelM: 10, altMslM: null, speedMps: null, velocityENU: null,
   headingDeg: null, batteryPct: 90, armed: true, mode: "GUIDED",
-  ekfOk: true, receivedAt: at,
+  ekfOk: true, gpsFix: null, gpsSats: null, prearmOk: null, receivedAt: at,
 });
 
 describe("TelemetryCache", () => {
