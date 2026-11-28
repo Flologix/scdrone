@@ -1,5 +1,25 @@
 # scdrone
 
+```text
+        .-=====-.                                   .-=====-.
+       (  (( ))  )===.                         .===(  (( ))  )
+        '-=====-'     \      ___________      /     '-=====-'
+                       \____/ _________ \____/
+                        |  | |  [@@@]  | |  |
+                        |__| |_________| |__|
+        .-=====-.      /    \___________/    \      .-=====-.
+       (  (( ))  )===='       /_/ | \_\       '====(  (( ))  )
+        '-=====-'                 v                 '-=====-'
+
+    ____   ____  ____   ____    ___   _   _  _____
+   / ___| / ___||  _ \ |  _ \  / _ \ | \ | || ____|
+   \___ \| |    | | | || |_) || | | ||  \| ||  _|
+    ___) | |___ | |_| ||  _ < | |_| || |\  || |___
+   |____/ \____||____/ |_| \_\ \___/ |_| \_||_____|
+
+      ::  fleet command for drones and agents  ::
+```
+
 An orchestration layer for fleets of drones and robots, driven through an RTS-style map
 interface.
 
@@ -27,7 +47,7 @@ Needs only Docker. Three simulated ArduPilot copters included. (Verified on Linu
 macOS and Windows should work through Docker Desktop but have not been tried yet.)
 
 ```bash
-git clone git@github.com:Marv-Agent/scdrone.git && cd scdrone
+git clone https://github.com/Flologix/scdrone.git && cd scdrone
 docker compose up -d --wait     # first run builds the images (a few minutes)
 ```
 
@@ -179,4 +199,8 @@ spec and one implementation plan per phase.
 
 ## License
 
-Unlicensed / all rights reserved.
+[Apache License 2.0](LICENSE). Copyright 2026 Flologix.
+
+The Docker setup downloads ArduPilot SITL and MAVProxy while building the `sitl` image; both
+are GPLv3 and are not part of this repository. If you publish a built `scdrone-sitl` image,
+the GPL applies to those parts of it.

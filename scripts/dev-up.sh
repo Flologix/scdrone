@@ -2,6 +2,7 @@
 # Bring up everything scdrone needs, in order. Idempotent.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+cat docs/banner.txt; echo
 
 echo "▶ docker services"
 docker compose up -d postgres mosquitto   # the rest of compose is the all-in-Docker setup
