@@ -1,6 +1,6 @@
-# scdrone
-
 <p align="center"><img src="docs/images/scdrone-banner.png" alt="scdrone, fleet command for drones: a pixel-art quadcopter next to the SCDRONE wordmark"></p>
+
+# scdrone
 
 An orchestration layer for fleets of drones and robots, driven through an RTS-style map
 interface.
