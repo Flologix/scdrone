@@ -13,7 +13,7 @@ The long-term bet is that units carry their own edge AI, so the platform's durab
 
 ### Relationship to FLAI_GCS_Version
 
-scdrone is a clean-room rebuild of FLAI_GCS_Version (GitHub `FLAI_GCS_Version`; it lived at `~/Projects/FLAI_GCS_Version` on the original machine). That project stays in git as the archive — no feature code was deleted, it simply stopped being loaded. Roughly 6,400 of its 62,754 frontend lines were portable (~10%); the rest was four parallel AI pipelines plus adjacent products (chat/RAG, model manager, HUD/CV, wiki, developer workspace).
+scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project. That project stays in git as the archive — no feature code was deleted, it simply stopped being loaded. Roughly 6,400 of its 62,754 frontend lines were portable (~10%); the rest was four parallel AI pipelines plus adjacent products (chat/RAG, model manager, HUD/CV, wiki, developer workspace).
 
 ## Read these first
 

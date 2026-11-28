@@ -1,24 +1,6 @@
 # scdrone
 
-```text
-        .-=====-.                                   .-=====-.
-       (  (( ))  )===.                         .===(  (( ))  )
-        '-=====-'     \      ___________      /     '-=====-'
-                       \____/ _________ \____/
-                        |  | |  [@@@]  | |  |
-                        |__| |_________| |__|
-        .-=====-.      /    \___________/    \      .-=====-.
-       (  (( ))  )===='       /_/ | \_\       '====(  (( ))  )
-        '-=====-'                 v                 '-=====-'
-
-    ____   ____  ____   ____    ___   _   _  _____
-   / ___| / ___||  _ \ |  _ \  / _ \ | \ | || ____|
-   \___ \| |    | | | || |_) || | | ||  \| ||  _|
-    ___) | |___ | |_| ||  _ < | |_| || |\  || |___
-   |____/ \____||____/ |_| \_\ \___/ |_| \_||_____|
-
-      ::  fleet command for drones and agents  ::
-```
+<p align="center"><img src="docs/images/scdrone-banner.png" alt="scdrone, fleet command for drones: a pixel-art quadcopter next to the SCDRONE wordmark"></p>
 
 An orchestration layer for fleets of drones and robots, driven through an RTS-style map
 interface.

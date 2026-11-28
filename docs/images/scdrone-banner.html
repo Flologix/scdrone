@@ -1,0 +1,58 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1280px;height:470px;background:#050807;overflow:hidden}
+.wrap{position:relative;width:1280px;height:470px;
+ background:
+  radial-gradient(ellipse 420px 260px at 320px 280px, rgba(45,212,191,.10), transparent 70%),
+  radial-gradient(ellipse 600px 300px at 1000px 0px, rgba(194,65,12,.07), transparent 70%),
+  #050807}
+.grid{position:absolute;inset:40px 70px;border:1px solid rgba(94,234,212,.06);
+ background-image:linear-gradient(rgba(94,234,212,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(94,234,212,.035) 1px,transparent 1px);
+ background-size:56px 56px}
+.mascot{position:absolute;left:128px;top:78px}
+.glow{position:absolute;left:200px;top:338px;width:240px;height:28px;border-radius:50%;
+ background:radial-gradient(ellipse at center,rgba(45,212,191,.40),transparent 70%);filter:blur(6px)}
+.right{position:absolute;left:590px;top:70px;width:580px}
+.word{font:700 78px/1 'Space Grotesk',sans-serif;letter-spacing:10px;color:#eefcf8}
+.word i{font-style:normal;color:#f97316}
+.rule{height:2px;margin:24px 0 28px;background:linear-gradient(90deg,transparent,#2dd4bf 30%,#f97316 75%,transparent)}
+h1{white-space:nowrap;font:600 44px/1.1 'Space Grotesk',sans-serif;color:#eefcf8;letter-spacing:-.5px}
+.sub{margin-top:18px;font:400 21px 'JetBrains Mono',monospace;color:#7c8b87;white-space:nowrap}
+.caps{margin-top:20px;font:500 14px 'JetBrains Mono',monospace;letter-spacing:1.6px;color:#2dd4bf;white-space:nowrap}
+.caps b{color:#f97316;font-weight:500}
+.hr{position:absolute;left:150px;right:110px;top:370px;height:1px;background:rgba(238,252,248,.08)}
+.stats{position:absolute;left:150px;top:392px;display:flex;gap:64px}
+.stat .n{font:600 30px 'Space Grotesk',sans-serif;color:#eefcf8}
+.stat .l{margin-top:4px;font:400 12px 'JetBrains Mono',monospace;letter-spacing:1.6px;color:#5f6d69}
+</style></head><body><div class="wrap">
+<div class="grid"></div>
+<div class="glow"></div>
+<svg class="mascot" width="384" height="240" viewBox="-0.5 -1 17 10.6" shape-rendering="crispEdges">
+ <defs>
+  <linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#99f6e4"/><stop offset=".45" stop-color="#2dd4bf"/><stop offset="1" stop-color="#0e7490"/></linearGradient>
+  <linearGradient id="b" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ccfbf1"/><stop offset="1" stop-color="#5eead4"/></linearGradient>
+  <linearGradient id="o" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#fdba74"/><stop offset="1" stop-color="#ea580c"/></linearGradient>
+ </defs>
+ <g fill="#5eead4" opacity=".10" shape-rendering="geometricPrecision"><ellipse cx="2.5" cy=".5" rx="3.2" ry=".55"/><ellipse cx="13.5" cy=".5" rx="3.2" ry=".55"/></g>
+ <g fill="url(#b)" opacity=".85"><rect x="0.03" y="0.28" width=".94" height=".44"/><rect x="1.03" y="0.28" width=".94" height=".44"/><rect x="2.03" y="0.28" width=".94" height=".44"/><rect x="3.03" y="0.28" width=".94" height=".44"/><rect x="4.03" y="0.28" width=".94" height=".44"/><rect x="11.03" y="0.28" width=".94" height=".44"/><rect x="12.03" y="0.28" width=".94" height=".44"/><rect x="13.03" y="0.28" width=".94" height=".44"/><rect x="14.03" y="0.28" width=".94" height=".44"/><rect x="15.03" y="0.28" width=".94" height=".44"/></g>
+ <g fill="url(#g)"><rect x="2.03" y="1.03" width=".94" height=".94"/><rect x="13.03" y="1.03" width=".94" height=".94"/><rect x="2.03" y="2.03" width=".94" height=".94"/><rect x="3.03" y="2.03" width=".94" height=".94"/><rect x="4.03" y="2.03" width=".94" height=".94"/><rect x="5.03" y="2.03" width=".94" height=".94"/><rect x="6.03" y="2.03" width=".94" height=".94"/><rect x="7.03" y="2.03" width=".94" height=".94"/><rect x="8.03" y="2.03" width=".94" height=".94"/><rect x="9.03" y="2.03" width=".94" height=".94"/><rect x="10.03" y="2.03" width=".94" height=".94"/><rect x="11.03" y="2.03" width=".94" height=".94"/><rect x="12.03" y="2.03" width=".94" height=".94"/><rect x="13.03" y="2.03" width=".94" height=".94"/><rect x="4.03" y="3.03" width=".94" height=".94"/><rect x="5.03" y="3.03" width=".94" height=".94"/><rect x="6.03" y="3.03" width=".94" height=".94"/><rect x="7.03" y="3.03" width=".94" height=".94"/><rect x="8.03" y="3.03" width=".94" height=".94"/><rect x="9.03" y="3.03" width=".94" height=".94"/><rect x="10.03" y="3.03" width=".94" height=".94"/><rect x="11.03" y="3.03" width=".94" height=".94"/><rect x="4.03" y="4.03" width=".94" height=".94"/><rect x="5.03" y="4.03" width=".94" height=".94"/><rect x="10.03" y="4.03" width=".94" height=".94"/><rect x="11.03" y="4.03" width=".94" height=".94"/><rect x="4.03" y="5.03" width=".94" height=".94"/><rect x="5.03" y="5.03" width=".94" height=".94"/><rect x="6.03" y="5.03" width=".94" height=".94"/><rect x="7.03" y="5.03" width=".94" height=".94"/><rect x="8.03" y="5.03" width=".94" height=".94"/><rect x="9.03" y="5.03" width=".94" height=".94"/><rect x="10.03" y="5.03" width=".94" height=".94"/><rect x="11.03" y="5.03" width=".94" height=".94"/><rect x="5.03" y="6.03" width=".94" height=".94"/><rect x="6.03" y="6.03" width=".94" height=".94"/><rect x="7.03" y="6.03" width=".94" height=".94"/><rect x="8.03" y="6.03" width=".94" height=".94"/><rect x="9.03" y="6.03" width=".94" height=".94"/><rect x="10.03" y="6.03" width=".94" height=".94"/><rect x="5.03" y="7.03" width=".94" height=".94"/><rect x="7.03" y="7.03" width=".94" height=".94"/><rect x="8.03" y="7.03" width=".94" height=".94"/><rect x="10.03" y="7.03" width=".94" height=".94"/><rect x="4.03" y="8.03" width=".94" height=".94"/><rect x="11.03" y="8.03" width=".94" height=".94"/>
+  <rect x="6.03" y="1.03" width=".94" height=".94"/><rect x="9.03" y="1.03" width=".94" height=".94"/><circle cx="6.5" cy=".05" r=".42" shape-rendering="geometricPrecision"/><circle cx="9.5" cy=".05" r=".42" shape-rendering="geometricPrecision"/></g>
+ <g fill="url(#o)"><rect x="7.03" y="4.03" width=".94" height=".94"/><rect x="8.03" y="4.03" width=".94" height=".94"/></g>
+</svg>
+<div class="right">
+ <div class="word">SCDRONE<i>.</i></div>
+ <div class="rule"></div>
+ <h1>Fleet command for drones</h1>
+ <div class="sub">MCP server · RTS map · ArduPilot</div>
+ <div class="caps">SAFETY ENVELOPE <b>·</b> ONE AGENT PER DRONE <b>·</b> PILOT TAKEOVER</div>
+</div>
+<div class="hr"></div>
+<div class="stats">
+ <div class="stat"><div class="n">9</div><div class="l">FLEET COMMANDS</div></div>
+ <div class="stat"><div class="n">455</div><div class="l">UNIT TESTS</div></div>
+ <div class="stat"><div class="n">~50 s</div><div class="l">TO A FLYING SIM</div></div>
+ <div class="stat"><div class="n">Apache-2.0</div><div class="l">OPEN SOURCE</div></div>
+</div>
+</div></body></html>
