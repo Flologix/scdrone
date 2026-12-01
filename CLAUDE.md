@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-463 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+477 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -132,8 +132,12 @@ Fleet adds what happens after dispatch:
   Fleet lands any airborne aircraft (GUIDED/BRAKE, fresh telemetry, known battery) below
   the reserve, issued as `{ kind: "watchdog" }`. An operator-approved order is exempt
   down to the floor; nothing is exempt below it. The superseded order's `detail` says
-  why. **Known gap:** `land` still faces `min_spacing`, so over a parked aircraft the
-  landing is refused (retried every 3 s) until the aircraft moves clear.
+  why. An aircraft with another below it (parked, or lower in a stack) is first sent
+  to the nearest clear spot (`clearLandingSpot()` in `commands/landing.ts`), then
+  landed; the watchdog's own orders are exempt from the battery limits, not the others.
+- **Recovery verbs and the envelope** — `land` and `halt` ignore the geofence (they do
+  not move the aircraft sideways); `halt` also ignores spacing. `land` keeps spacing:
+  descending onto a parked aircraft is the collision it exists for.
 
 ### MCP
 

@@ -60,6 +60,8 @@ export {
   type Violation,
 } from "./envelope.js";
 
+export { clearLandingSpot, landingBlockers } from "./landing.js";
+
 export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
 export {

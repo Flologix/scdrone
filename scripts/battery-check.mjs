@@ -15,6 +15,9 @@
 //   3. the landing is in the audit log as issued by the watchdog, not by a pilot
 //   4. the aircraft actually lands
 //   5. the agent cannot simply take off again — the order queues for an operator
+//   6. parked directly over a grounded aircraft, it moves clear before landing (landing
+//      in place would be refused for min_spacing — descending onto the other one)
+//   7. and comes down at least the spacing floor away from it
 //
 // The battery is reset to where it started afterwards, whatever happens.
 //
@@ -40,6 +43,12 @@ const pilot = async (command) =>
 
 const results = [];
 const record = (name, ok, detail) => { results.push(ok); console.log(`  ${ok ? "✓" : "✗"} ${name.padEnd(28)} ${detail}`); };
+
+const dist = (a, b) => {
+  const r = 6_371_000, rad = Math.PI / 180;
+  const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad), y = (b.lat - a.lat) * rad;
+  return Math.hypot(x, y) * r;
+};
 
 async function until(pred, ms) {
   const end = Date.now() + ms;
@@ -162,6 +171,31 @@ try {
   if (again.order_id) {
     await fetch(`${BASE}/api/approvals/${again.order_id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "refuse" }) });
   }
+
+  // ── Over a parked aircraft ──
+  const parked = (await getJson("/api/command")).units
+    .filter((u) => u.id !== target.id && u.position && !u.armed)
+    .sort((a, b) => dist(a.position, here.position) - dist(b.position, here.position))[0];
+  if (!parked) throw new Error("no parked aircraft to hover over");
+  await link.setBattery(battery0);
+  await until(async () => (await unit()).battery_pct >= battery0 - 1, 6_000);
+  const up2 = await call(agent, "takeoff", { units: [target.name], alt: 15, wait_s: 60 });
+  const over = await call(agent, "goto", { units: [target.name], lat: parked.position.lat, lng: parked.position.lng, wait_s: 90 });
+  const hover = await unit();
+  console.log(`  (hovering ${dist(hover.position, parked.position).toFixed(1)} m from ${parked.name}: takeoff ${up2.units[0].state}, goto ${over.units[0].state})`);
+
+  const t1 = Date.now();
+  await drainTo(reserve - 6);
+  // The agent's goto has already arrived, so nothing is superseded; the audit log says it.
+  const aside = await until(async () => (await getJson("/api/orders")).orders.find((o) =>
+    o.command.verb === "goto" && o.issued_by.kind === "watchdog" && o.command.units.includes(target.id)
+    && new Date(o.issued_at).getTime() >= t1 - 2_000), 10_000);
+  record("over a parked one: moves clear", !!aside?.dispatched,
+    aside ? `watchdog goto ${dist(aside.command.at, parked.position).toFixed(1)} m from ${parked.name}` : "no watchdog goto in the log");
+
+  const down2 = await until(async () => { const u = await unit(); return u.alt_rel_m < 1 ? u : null; }, 120_000);
+  const gap = down2 ? dist(down2.position, parked.position) : null;
+  record("lands clear of it", gap != null && gap >= 5, gap != null ? `${gap.toFixed(1)} m from ${parked.name}` : `still at ${(await unit()).alt_rel_m} m`);
 } catch (err) {
   record("error", false, err.stack ?? String(err));
 } finally {

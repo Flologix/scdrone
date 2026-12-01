@@ -487,6 +487,43 @@ describe("battery watchdog", () => {
     expect(lands(h)).toHaveLength(1);
   });
 
+  test("over a parked aircraft it moves clear first, waits to get there, then lands", async () => {
+    const parked = { lat: 45.42151, lng: -75.6972 }; // ~1 m from A
+    const h = harness({ a: A, p: parked });
+    h.report("p", { ...parked, alt: 0, armed: false, mode: "STABILIZE" });
+    const orbit = await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around, radius: 40 }));
+    h.report("a", { ...A, battery: 15 });
+    await h.fleet.tick();
+
+    const aside = h.executed.at(-1)!;
+    expect(aside).toMatchObject({ command: { verb: "goto", units: ["a"] }, issuedBy: { kind: "watchdog" } });
+    expect(lands(h)).toHaveLength(0);
+    expect(h.fleet.status(orbit.orderId)!.units[0]!.detail).toMatch(/moving clear of p to land/);
+    const spot = (aside.command as { at: { lat: number; lng: number } }).at;
+    expect(distanceMeters(spot.lat, spot.lng, parked.lat, parked.lng)).toBeGreaterThanOrEqual(5);
+
+    // In transit, and already past the floor from the parked one: still no landing.
+    h.report("a", { lat: (A.lat + spot.lat) / 2 + 0.00004, lng: (A.lng + spot.lng) / 2, battery: 15, speed: 3 });
+    h.advance(4_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(0);
+
+    h.report("a", { ...spot, battery: 14 });
+    h.advance(1_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    expect(lands(h)[0]!.command.units).toEqual(["a"]);
+  });
+
+  test("a low stack: the bottom lands in place while the one above moves clear", async () => {
+    const h = harness({ low: { ...A, alt: 10 }, high: { ...A, alt: 30 } });
+    h.report("low", { ...A, alt: 10, battery: 15 });
+    h.report("high", { ...A, alt: 30, battery: 15 });
+    await h.fleet.tick();
+    const verbs = h.executed.map((o) => `${o.command.verb}:${o.command.units.join(",")}`).sort();
+    expect(verbs).toEqual(["goto:high", "land:low"]);
+  });
+
   test("lands every low unit in one audited order", async () => {
     const h = harness({ a: A, b: B });
     h.report("a", { ...A, battery: 15 });

@@ -25,7 +25,7 @@
 // hard-limit check the order passed.
 
 import {
-  distanceMeters, isContinuous, orbitPhases, orbitStep, plan, targetViolations,
+  clearLandingSpot, distanceMeters, isContinuous, landingBlockers, orbitPhases, orbitStep, plan, targetViolations,
   type Command, type ContinuousCommand, type Envelope, type Issuer, type Order,
   type TelemetrySample, type UnitTarget, type Verdict, type WorldState,
 } from "@scdrone/commands";
@@ -134,6 +134,8 @@ const PLATFORM_MODES = new Set(["GUIDED", "BRAKE"]);
  * SITL: at 15 s the aircraft flew on from 13% to 10% before the retry landed it.
  */
 const WATCHDOG_RETRY_MS = 3_000;
+/** States of a unit an order never reached, or that refused it outright. */
+const NOT_SENT = new Set<UnitState>(["refused", "queued", "failed", "rejected"]);
 /** States in which a landing is no longer happening. */
 const LANDING_FAILED = new Set<UnitState>(["rejected", "refused", "failed", "timeout"]);
 
@@ -516,34 +518,55 @@ export class Fleet {
 
       const owner = this.#orders.get(this.#owner.get(u.id) ?? "");
       if (!belowFloor && owner?.approved) continue;
-      // Already landing: the mode has not caught up with the order yet.
       const ownState = owner?.status.units.find((p) => p.unitId === u.id)?.state;
+      // Already landing: the mode has not caught up with the order yet.
       if (owner?.status.command.verb === "land" && ownState && !LANDING_FAILED.has(ownState)) continue;
+      // Moving clear to land: let it get there. Landing mid-transit would drift it back
+      // toward what it is moving away from while LAND brakes.
+      if (owner?.status.issuedBy.kind === "watchdog" && ownState && !TERMINAL.has(ownState)) continue;
       if (now - (this.#watchdogAt.get(u.id) ?? -Infinity) < WATCHDOG_RETRY_MS) continue;
 
       const [limit, pct] = belowFloor ? ["floor", envelope.batteryFloorPct] : ["reserve", envelope.batteryReservePct];
-      due.push({ unitId: u.id, why: `battery_watchdog: ${u.name} at ${s.batteryPct}%, ${limit} is ${pct}% — landing` });
+      due.push({ unitId: u.id, why: `battery_watchdog: ${u.name} at ${s.batteryPct}%, ${limit} is ${pct}%` });
     }
     if (due.length === 0) return;
 
-    for (const d of due) this.#watchdogAt.set(d.unitId, now);
-    const before = new Map(due.map((d) => [d.unitId, this.#owner.get(d.unitId)]));
-    const result = await this.execute({
-      id: crypto.randomUUID(),
-      command: { verb: "land", units: due.map((d) => d.unitId) },
-      issuedBy: { kind: "watchdog" },
-      issuedAt: now,
-    });
-
+    // Land in place whatever has nothing underneath it; move the rest clear first.
+    const world = await this.#deps.world();
+    const nameOf = (id: string) => this.#unitCache.find((u) => u.id === id)?.name ?? id;
+    const inPlace: typeof due = [];
     for (const d of due) {
-      // Whoever was flying it sees why it was taken: "superseded by order X" alone would
-      // leave an agent to guess.
+      const blockers = landingBlockers(d.unitId, world, envelope.minSpacingM);
+      if (blockers.length === 0) { inPlace.push(d); continue; }
+      const at = clearLandingSpot(d.unitId, envelope, world);
+      const over = blockers.map(nameOf).join(", ");
+      if (at) {
+        await this.#watchdogOrder({ verb: "goto", units: [d.unitId], at }, [{ ...d, why: `${d.why} — moving clear of ${over} to land` }], now);
+      } else {
+        // Nowhere legal to go. Try anyway, so the refusal is on the record and retried.
+        inPlace.push({ ...d, why: `${d.why} — over ${over} with no clear spot in reach` });
+      }
+    }
+    if (inPlace.length > 0) {
+      await this.#watchdogOrder({ verb: "land", units: inPlace.map((d) => d.unitId) }, inPlace.map((d) => ({ ...d, why: `${d.why} — landing` })), now);
+    }
+  }
+
+  /** Issue one watchdog order, and tell whoever was flying each unit why they lost it. */
+  async #watchdogOrder(command: Command, items: Array<{ unitId: string; why: string }>, now: number): Promise<void> {
+    for (const d of items) this.#watchdogAt.set(d.unitId, now);
+    const before = new Map(items.map((d) => [d.unitId, this.#owner.get(d.unitId)]));
+    const result = await this.execute({ id: crypto.randomUUID(), command, issuedBy: { kind: "watchdog" }, issuedAt: now });
+
+    for (const d of items) {
+      // "Superseded by order X" alone would leave an agent to guess.
       const prev = this.#orders.get(before.get(d.unitId) ?? "");
       const p = prev?.status.units.find((u) => u.unitId === d.unitId);
       if (p?.state === "superseded") p.detail = `${d.why} (order ${result.orderId})`;
-      const landed = result.status.units.find((u) => u.unitId === d.unitId);
-      if (landed?.state === "sent") console.warn(`[fleet] ${d.why}`);
-      else console.error(`[fleet] ${d.why} — NOT landing: ${landed?.state}: ${landed?.detail ?? "no detail"}`);
+      const mine = result.status.units.find((u) => u.unitId === d.unitId);
+      // Not just "sent": the autopilot's ack often lands while the order is dispatching.
+      if (mine && result.dispatched && !NOT_SENT.has(mine.state)) console.warn(`[fleet] ${d.why}`);
+      else console.error(`[fleet] ${d.why} — NOT SENT: ${mine?.state}: ${mine?.detail ?? "no detail"}`);
     }
   }
 
