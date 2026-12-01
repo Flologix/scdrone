@@ -13,6 +13,11 @@
 //   * One owner per unit. A new order that reaches a unit supersedes whatever it was
 //     doing, including a running orbit. The pilot needs no special preemption path: their
 //     order is simply the latest.
+//   * A battery watchdog. check() looks at the battery once, when an order is issued; an
+//     orbit started at 25% would otherwise fly on through zero. Each tick, an airborne
+//     aircraft below the reserve is landed — through execute(), so it is audited and
+//     supersedes whoever was flying it. Code decides this, not the agent: nothing pushes
+//     to an MCP client, and a model polling get_fleet is not a safety system.
 //
 // Setpoints for a continuous order are dispatched without a fresh audit row each. The
 // order was audited once when issued; its setpoints are that order continuing, and a row
@@ -81,6 +86,8 @@ type Tracked = {
   /** How long each unit's deadline has been held while its telemetry was stale. */
   paused: Map<string, number>;
   lastTickAt: number;
+  /** An operator approved it — the authority to fly below the battery reserve. */
+  approved: boolean;
 };
 
 type Task = {
@@ -111,6 +118,24 @@ const MAX_BLIND_PAUSE_MS = 120_000;
 
 /** STATUSTEXT severities that are worth putting on an order: EMERGENCY..WARNING. */
 const STATUS_WORTH_SHOWING = 4;
+
+/** Below this altitude an armed aircraft is on the ground, not flying. */
+const AIRBORNE_MIN_ALT_M = 1;
+/**
+ * The modes this platform flies in. The watchdog leaves every other mode alone: LAND and
+ * RTL are already recovering, and a manual mode (LOITER, ALT_HOLD…) means someone on a
+ * radio has the aircraft — yanking it into LAND under them is not a safety feature.
+ */
+const PLATFORM_MODES = new Set(["GUIDED", "BRAKE"]);
+/**
+ * A watchdog landing that was refused or failed is retried this often, not every tick.
+ * Short, because the commonest refusal is min_spacing — the aircraft is passing over a
+ * parked one — and that clears within seconds while its orbit carries it on. Measured in
+ * SITL: at 15 s the aircraft flew on from 13% to 10% before the retry landed it.
+ */
+const WATCHDOG_RETRY_MS = 3_000;
+/** States in which a landing is no longer happening. */
+const LANDING_FAILED = new Set<UnitState>(["rejected", "refused", "failed", "timeout"]);
 
 /** An agent named units another agent is flying. Refused before anything is sent or logged. */
 export class UnitsHeld extends Error {
@@ -148,6 +173,8 @@ export class Fleet {
    * order that caused them is registered. They are kept briefly and replayed onto it.
    */
   readonly #recentAcks = new Map<number, { at: number; command: string; result: string }[]>();
+  /** When the watchdog last tried to land each unit. */
+  readonly #watchdogAt = new Map<string, number>();
   #unitCache: UnitRecord[] = [];
   #ticking = false;
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -244,7 +271,7 @@ export class Fleet {
       events: [],
     };
     status.done = isDone(status);
-    this.#remember({ status, targets, deadlines, paused: new Map(), lastTickAt: now });
+    this.#remember({ status, targets, deadlines, paused: new Map(), lastTickAt: now, approved: opts.approved === true });
 
     if (result.dispatched) {
       // This order now owns every unit it reached. Whatever owned them before is over.
@@ -369,6 +396,8 @@ export class Fleet {
     try {
       this.#unitCache = await this.#deps.units();
       this.#updateProgress();
+      // Before the tasks, so an orbit it lands does not get one more setpoint first.
+      await this.#watchBatteries();
       await this.#stepTasks();
     } finally {
       this.#ticking = false;
@@ -459,6 +488,62 @@ export class Fleet {
       await this.#send(command, targets, this.#unitCache, this.#deps.publisher, {
         commandPrefix: this.#deps.commandPrefix,
       }, world);
+    }
+  }
+
+  /**
+   * Land every airborne aircraft whose battery is below the reserve. Below the reserve but
+   * above the floor, an order an operator approved is left alone — approving it was the
+   * operator saying "fly on this battery". Below the floor nothing is exempt.
+   *
+   * Reads the raw sample, not WorldState: the world reports an unknown battery as 0 so
+   * check() errs toward asking a human, and here that would land every aircraft whose
+   * battery has not been reported yet.
+   */
+  async #watchBatteries(): Promise<void> {
+    const now = this.#now();
+    const envelope = await this.#deps.envelope();
+    const due: Array<{ unitId: string; why: string }> = [];
+
+    for (const u of this.#unitCache) {
+      const s = this.#deps.sample(u.sysid);
+      if (!s || s.batteryPct == null || now - s.receivedAt > STALE_MS) continue;
+      if (!s.armed || (s.altRelM ?? 0) < AIRBORNE_MIN_ALT_M) continue;
+      if (!s.mode || !PLATFORM_MODES.has(s.mode)) continue;
+
+      const belowFloor = envelope.batteryFloorPct > 0 && s.batteryPct < envelope.batteryFloorPct;
+      if (!belowFloor && s.batteryPct >= envelope.batteryReservePct) continue;
+
+      const owner = this.#orders.get(this.#owner.get(u.id) ?? "");
+      if (!belowFloor && owner?.approved) continue;
+      // Already landing: the mode has not caught up with the order yet.
+      const ownState = owner?.status.units.find((p) => p.unitId === u.id)?.state;
+      if (owner?.status.command.verb === "land" && ownState && !LANDING_FAILED.has(ownState)) continue;
+      if (now - (this.#watchdogAt.get(u.id) ?? -Infinity) < WATCHDOG_RETRY_MS) continue;
+
+      const [limit, pct] = belowFloor ? ["floor", envelope.batteryFloorPct] : ["reserve", envelope.batteryReservePct];
+      due.push({ unitId: u.id, why: `battery_watchdog: ${u.name} at ${s.batteryPct}%, ${limit} is ${pct}% — landing` });
+    }
+    if (due.length === 0) return;
+
+    for (const d of due) this.#watchdogAt.set(d.unitId, now);
+    const before = new Map(due.map((d) => [d.unitId, this.#owner.get(d.unitId)]));
+    const result = await this.execute({
+      id: crypto.randomUUID(),
+      command: { verb: "land", units: due.map((d) => d.unitId) },
+      issuedBy: { kind: "watchdog" },
+      issuedAt: now,
+    });
+
+    for (const d of due) {
+      // Whoever was flying it sees why it was taken: "superseded by order X" alone would
+      // leave an agent to guess.
+      const prev = this.#orders.get(before.get(d.unitId) ?? "");
+      const p = prev?.status.units.find((u) => u.unitId === d.unitId);
+      if (p?.state === "superseded") p.detail = `${d.why} (order ${result.orderId})`;
+      const landed = result.status.units.find((u) => u.unitId === d.unitId);
+      if (landed?.state === "sent") console.warn(`[fleet] ${d.why}`);
+      else console.error(`[fleet] ${d.why} — NOT landing: ${landed?.state}: ${landed?.detail ?? "no detail"}`);
     }
   }
 

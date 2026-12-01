@@ -116,7 +116,7 @@ export function FlightLog({ orders }: FlightLogProps) {
                     {o.issued_by.agentId ? (
                       <span className="dot" style={{ background: agentColor(o.issued_by.agentId), alignSelf: "center" }} />
                     ) : (
-                      <span style={{ color: "var(--dim)", fontSize: 9.5, letterSpacing: ".1em" }}>PILOT</span>
+                      <span style={{ color: "var(--dim)", fontSize: 9.5, letterSpacing: ".1em" }}>{o.issued_by.kind.toUpperCase()}</span>
                     )}
                     <span style={{ marginLeft: "auto", color: r.color, fontSize: 9.5, letterSpacing: ".06em" }}>
                       {r.text.toUpperCase()}

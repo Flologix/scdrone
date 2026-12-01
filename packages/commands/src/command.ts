@@ -63,7 +63,11 @@ export type Command =
   | { verb: "look_at"; units: readonly UnitId[]; at: LatLng };
 
 /** Who issued an order. Drives ownership display on the map. */
-export type Issuer = { kind: "pilot" } | { kind: "agent"; agentId: AgentId };
+/**
+ * Who an order came from. `watchdog` is the platform acting on its own — the battery
+ * watchdog landing an aircraft — so the audit log never credits a pilot with it.
+ */
+export type Issuer = { kind: "pilot" } | { kind: "agent"; agentId: AgentId } | { kind: "watchdog" };
 
 export type Order = {
   id: OrderId;

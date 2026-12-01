@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-455 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+463 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -128,6 +128,12 @@ Fleet adds what happens after dispatch:
   through `execute()`, so it is audited. Setpoints themselves are not audit rows.
 - **Ownership** — the latest order that reaches a unit owns it, so the pilot always
   preempts. An agent naming a unit another agent is flying gets `UnitsHeld`.
+- **Battery watchdog** — `check()` sees the battery only at issue time, so each tick the
+  Fleet lands any airborne aircraft (GUIDED/BRAKE, fresh telemetry, known battery) below
+  the reserve, issued as `{ kind: "watchdog" }`. An operator-approved order is exempt
+  down to the floor; nothing is exempt below it. The superseded order's `detail` says
+  why. **Known gap:** `land` still faces `min_spacing`, so over a parked aircraft the
+  landing is refused (retried every 3 s) until the aircraft moves clear.
 
 ### MCP
 

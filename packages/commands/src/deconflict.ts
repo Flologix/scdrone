@@ -40,7 +40,7 @@ export type Conflict =
       message: string;
     };
 
-const ownerLabel = (o: Issuer): string => (o.kind === "pilot" ? "pilot" : o.agentId);
+const ownerLabel = (o: Issuer): string => (o.kind === "agent" ? o.agentId : o.kind);
 
 export function deconflict(
   claims: readonly Claim[],
@@ -52,7 +52,8 @@ export function deconflict(
   // --- Contested units: two agents claiming the same unit. ---
   //
   // A pilot claim is not a conflict — the pilot always preempts, which is the rule that
-  // makes operator-versus-agent contention impossible by construction.
+  // makes operator-versus-agent contention impossible by construction. The watchdog
+  // preempts the same way.
   const byUnit = new Map<UnitId, Claim[]>();
   for (const c of claims) {
     const list = byUnit.get(c.unitId);
@@ -60,7 +61,7 @@ export function deconflict(
     else byUnit.set(c.unitId, [c]);
   }
   for (const [unitId, list] of byUnit) {
-    if (list.some((c) => c.owner.kind === "pilot")) continue;
+    if (list.some((c) => c.owner.kind !== "agent")) continue;
     const agents = [...new Set(list.map((c) => ownerLabel(c.owner)))];
     if (agents.length > 1) {
       conflicts.push({
