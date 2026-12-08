@@ -55,7 +55,8 @@ Check the result in the status box or flight log:
 |---|---|
 | **LOADING SPEECH…** for long | the model loads a few seconds after the map; first load is slowest |
 | **no microphone** | check the system input device; run from a terminal for the error |
-| **too short** | hold V for the whole phrase, and a moment after |
+| **too short** | hold V until it says LISTENING, and through the whole phrase |
+| stuck on **HEARING…** | it gives up after 30 s and says why; the model may still be loading |
 | *"… is not an order I know"* | see [what you can say](voice.md#what-you-can-say) |
 | *"group 2 is empty"* | select aircraft and press Ctrl+2 first |
 

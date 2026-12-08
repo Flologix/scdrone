@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ConnectPanel, useLinks } from "@/src/ui/ConnectPanel";
+import { setVoiceConfirms, voiceConfirms } from "@/src/voice/useVoice";
 
 type Section = "connections" | "agents" | "controls" | "about" | "exit";
 type AppInfo = { version: string | null; mcp: { path: string; token_required: boolean } };
@@ -29,8 +30,7 @@ const CONTROLS: Array<[string, string]> = [
   ["Wheel", "Zoom"],
   ["Ctrl + 1–9", "Save the selection as a group"],
   ["1–9", "Recall a group"],
-  ["Hold V", "Speak an order — “group one move north two hundred”"],
-  ["Enter / Esc", "Confirm / cancel a spoken order"],
+  ["Hold V", "Speak an order, let go to send — “group one move north two hundred”"],
   ["Esc / F10", "This menu"],
 ];
 
@@ -151,6 +151,7 @@ export function GameMenu({ onClose }: { onClose: () => void }) {
                 ))}
               </div>
               <p style={muted}>A mouse is needed to fly; on a touch screen the map is view-only.</p>
+              <VoiceConfirmToggle />
             </>
           ) : null}
 
@@ -238,6 +239,23 @@ function Exit({ onCancel }: { onCancel: () => void }) {
         <button className="btn" onClick={onCancel} disabled={leaving}>Cancel</button>
       </div>
     </Note>
+  );
+}
+
+function VoiceConfirmToggle() {
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(voiceConfirms()), []);
+  return (
+    <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 18, cursor: "pointer", maxWidth: 620 }}>
+      <input type="checkbox" checked={on} onChange={(e) => { setVoiceConfirms(e.target.checked); setOn(e.target.checked); }} style={{ marginTop: 3 }} />
+      <span>
+        <span style={{ color: "var(--paper)", fontSize: 13.5 }}>Confirm spoken orders before sending</span>
+        <span style={{ display: "block", color: "var(--dim)", fontFamily: "var(--mono)", fontSize: 10.5, marginTop: 4, lineHeight: 1.55 }}>
+          Off: an order is sent when you let go of V. On: it is read back and waits for “confirm” or Enter
+          (“cancel” or Esc drops it). Halt and land never wait.
+        </span>
+      </span>
+    </label>
   );
 }
 

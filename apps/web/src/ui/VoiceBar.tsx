@@ -19,7 +19,8 @@ const STATUS: Record<Voice["status"], { text: string; color: string }> = {
 
 export function VoiceBar({ voice }: { voice: Voice }) {
   const [typed, setTyped] = useState("");
-  const st = STATUS[voice.status];
+  // Waiting for "confirm" is a state of its own — the chip says so, not just a line below.
+  const st = voice.pending && voice.status === "idle" ? { text: "SAY CONFIRM", color: "var(--signal)" } : STATUS[voice.status];
   const tone = voice.message?.tone === "ok" ? "var(--ok)" : voice.message?.tone === "crit" ? "var(--crit)" : "var(--warn)";
   return (
     <div className="panel" style={{
