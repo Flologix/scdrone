@@ -7,6 +7,9 @@ const config: NextConfig = {
   devIndicators: false,
   // The workspace packages ship TypeScript sources, not built JS.
   transpilePackages: ["@scdrone/commands", "@scdrone/runtime"],
+  // PGlite loads its WASM and data files from its own package directory at runtime;
+  // bundled, it cannot find them.
+  serverExternalPackages: ["@electric-sql/pglite"],
   // Those packages import sibling modules with a `.js` extension (required by
   // verbatimModuleSyntax) that actually resolve to `.ts` files. tsc's "bundler"
   // moduleResolution handles that automatically; webpack does not unless told to.

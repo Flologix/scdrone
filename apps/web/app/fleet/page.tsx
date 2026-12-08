@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { ConnectPanel, useLinks } from "@/src/ui/ConnectPanel";
 
 type FleetUnit = {
   id: string;
@@ -60,6 +61,9 @@ export default function Fleet() {
   const [site, setSite] = useState<Site | null>(null);
   const [siteDraft, setSiteDraft] = useState<Record<string, string>>({});
   const [siteMsg, setSiteMsg] = useState<string | null>(null);
+  const links = useLinks();
+  // The desktop app runs a link service; the Docker stack relays through MAVProxy.
+  const linkService = links.data?.service === true;
 
   const refresh = useCallback(async () => {
     try {
@@ -165,6 +169,8 @@ export default function Fleet() {
           </Link>
         </header>
 
+        {linkService ? <ConnectPanel {...links} /> : null}
+
         {/* ── add ───────────────────────────────────────────────── */}
         <section style={{ marginBottom: 30 }}>
           <div className="label" style={{ marginBottom: 10 }}>Add an aircraft</div>
@@ -218,7 +224,7 @@ export default function Fleet() {
           <div style={{ border: "1px solid var(--line)" }}>
             {units.length === 0 ? (
               <div style={{ padding: 16, color: "var(--dim)", fontFamily: "var(--mono)", fontSize: 12 }}>
-                No aircraft yet. Add one above.
+                {linkService ? "No aircraft yet. Connect one above — it registers itself — or add one by hand." : "No aircraft yet. Add one above."}
               </div>
             ) : (
               units.map((u) => (
@@ -317,8 +323,8 @@ export default function Fleet() {
           </div>
         </section>
 
-        {/* ── comms ─────────────────────────────────────────────── */}
-        <section>
+        {/* ── comms: the relay setup, when there is no link service to do it ── */}
+        {linkService ? null : <section>
           <div className="label" style={{ marginBottom: 10 }}>Connecting an aircraft</div>
           <div style={{ border: "1px solid var(--line)", padding: 16, color: "var(--muted)", fontSize: 13.5, lineHeight: 1.7 }}>
             <p style={{ margin: "0 0 12px", maxWidth: 640 }}>
@@ -349,7 +355,7 @@ mavproxy.py --master=udpin:0.0.0.0:14551 \\
               telemetry still looks perfect.
             </p>
           </div>
-        </section>
+        </section>}
       </div>
     </main>
   );

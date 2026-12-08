@@ -13,6 +13,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@scdrone/commands": "*",
+    "@scdrone/link": "*",
     "@scdrone/runtime": "*",
     "maplibre-gl": "^5.0.0",
     "mqtt": "^5.10.1",

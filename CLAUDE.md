@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-477 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -87,11 +87,27 @@ mavproxy.py --master=udpin:0.0.0.0:14551 --out=udp:127.0.0.1:14550
 ```
 packages/
   commands/   pure core — zero runtime dependencies, no I/O, no clock
-  runtime/    I/O layer — MQTT, Postgres, telemetry cache, dispatch
+  runtime/    I/O layer — MQTT, Postgres/PGlite, telemetry cache, dispatch
   bridge/     MAVLink ↔ MQTT, ported near-verbatim from FLAI
+  link/       MAVLink connections (serial/UDP/TCP) relayed to the bridge — replaces MAVProxy
 apps/
   web/        Next.js — API routes and the map
+  desktop/    one-command launcher: Aedes broker + link service + bridge + web on PGlite
 ```
+
+### Two ways to run, one codebase
+
+- **Docker / dev-up.sh** — Postgres, Mosquitto, MAVProxy. `db/seed-sitl.sql` seeds SITL-1..8.
+- **Desktop / `npm start -w @scdrone/desktop`** — `DATABASE_URL=pglite:///dir` (Postgres
+  in WASM, in the web process; `db.ts` keeps it on globalThis — two instances on one
+  data dir would corrupt it), Aedes in the launcher on the same ports, and
+  `packages/link` as the GCS: heartbeat, REQUEST_DATA_STREAM, one relay socket to the
+  bridge (on 14560, so 14550 is free for aircraft). Links are rows in `links`, pushed to
+  the link service as a retained MQTT message. No units are seeded; an unknown sysid
+  registers itself (`runtime.ts`, `SCDRONE_AUTO_REGISTER=0` disables).
+
+Both flew `motion-check.mjs` 12/12 against the same SITL (closest approach 8.1 m via
+MAVProxy, 8.5 m via the link service).
 
 ### One command vocabulary
 

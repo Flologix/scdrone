@@ -70,7 +70,16 @@ INSERT INTO site_config
 VALUES (-35.363262, 149.165237, 1000, 120, 0, 5, 20, 5, 12);
 
 
--- Four SITL copters. `scripts/sitl-up.sh 4` starts one simulator per sysid; running
--- fewer simply leaves the extra rows without telemetry, which the world snapshot handles.
-INSERT INTO units (name, vehicle_class, tier, sysid)
-SELECT 'SITL-' || i, 'multicopter', 'waypoint', i FROM generate_series(1, 8) AS i;
+-- Where aircraft are reached from: one row per MAVLink connection the link service
+-- opens (`packages/link`) — a serial port, a UDP listener, a TCP endpoint. Kept here so
+-- the Connect panel's choices survive a restart. Used by the desktop app; the Docker
+-- stack relays through MAVProxy instead and leaves this empty.
+CREATE TABLE links (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  uri         TEXT NOT NULL UNIQUE,
+  enabled     BOOLEAN NOT NULL DEFAULT true,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- No units are seeded: an aircraft registers itself on its first heartbeat (see
+-- apps/web/src/runtime.ts). The SITL stacks seed theirs from db/seed-sitl.sql.

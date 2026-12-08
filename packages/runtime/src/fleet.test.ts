@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   distanceMeters, plan, type Command, type Envelope, type Order, type TelemetrySample, type WorldState,
 } from "@scdrone/commands";
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import { Fleet, UnitsHeld } from "./fleet.js";
 import type { executeOrder } from "./execute.js";
 import type { dispatch } from "./dispatch.js";
@@ -69,7 +69,7 @@ function harness(positions: Record<string, { lat: number; lng: number; alt?: num
   }) as unknown as typeof dispatch;
 
   const fleet = new Fleet({
-    pool: {} as Pool,
+    pool: {} as Db,
     publisher: { publishJson: async () => {}, isConnected: () => true },
     commandPrefix: "gcs/commands",
     world: async () => world(),

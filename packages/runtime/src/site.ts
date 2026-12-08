@@ -9,7 +9,7 @@
 // then applied identically to every order regardless of who issued it.
 
 import type { Envelope } from "@scdrone/commands";
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 
 type SiteRow = {
   home_lat: number; home_lng: number; geofence_radius_m: number;
@@ -28,13 +28,13 @@ const toEnvelope = (r: SiteRow): Envelope => ({
   maxUnitsPerAgent: r.max_units_per_agent,
 });
 
-export async function loadEnvelope(pool: Pool): Promise<SiteRow | null> {
+export async function loadEnvelope(pool: Db): Promise<SiteRow | null> {
   const { rows } = await pool.query<SiteRow>(`SELECT * FROM site_config WHERE id`);
   return rows[0] ?? null;
 }
 
 /** The stored envelope, or the caller's fallback when the row is missing. */
-export async function loadSiteEnvelope(pool: Pool, fallback: Envelope): Promise<Envelope> {
+export async function loadSiteEnvelope(pool: Db, fallback: Envelope): Promise<Envelope> {
   const row = await loadEnvelope(pool);
   return row ? toEnvelope(row) : fallback;
 }
@@ -45,7 +45,7 @@ export type SitePatch = Partial<{
   batteryReservePct: number; batteryFloorPct: number; maxUnitsPerAgent: number;
 }>;
 
-export async function updateSite(pool: Pool, patch: SitePatch): Promise<Envelope> {
+export async function updateSite(pool: Db, patch: SitePatch): Promise<Envelope> {
   const { rows } = await pool.query<SiteRow>(
     `UPDATE site_config SET
        home_lat            = COALESCE($1, home_lat),

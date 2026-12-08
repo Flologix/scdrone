@@ -53,6 +53,31 @@ A real aircraft or `scripts/virtual-drone.mjs` can send MAVLink to UDP 14550 on 
 Docker host. Stop the `sitl` service first (`docker compose stop sitl`): the bridge
 replies to whichever relay spoke last, so two relays fight over it.
 
+### Without Docker: one command, real hardware
+
+Needs only Node 22+. No Postgres, no MQTT broker, no MAVProxy — the database is PGlite
+(Postgres compiled to WASM) and the broker and MAVLink relay run inside the launcher.
+This is what the desktop app runs.
+
+```bash
+npm install && npm run build -w @scdrone/web
+npm start -w @scdrone/desktop        # → http://127.0.0.1:3210
+```
+
+Open **Fleet → Connections** and pick how the aircraft is reached:
+
+| Hardware | Connection |
+|---|---|
+| Flight controller over USB, SiK / LoRa telemetry radio | the serial port (`/dev/ttyUSB0`, `COM3`) and its baud — 57600 for SiK, 115200 for USB |
+| MANET / mesh IP radio, Wi-Fi bridge sending UDP | **Network / MANET radio** — listens on UDP 14550 |
+| Wi-Fi bridge serving TCP, a SITL instance | `tcp:host:port` |
+
+Each aircraft registers itself on its first heartbeat (give each a unique
+`SYSID_THISMAV`). Data lives in `~/.local/share/scdrone` (Linux), `~/Library/Application
+Support/scdrone` (macOS) or `%APPDATA%\scdrone` (Windows); `SCDRONE_DATA_DIR` overrides.
+The ports are the Docker stack's, so stop that first. On Linux, a serial port needs your
+user in the `dialout` group.
+
 ### Development setup
 
 For working on the code: Docker for Postgres and MQTT, the bridge and `next dev` on the

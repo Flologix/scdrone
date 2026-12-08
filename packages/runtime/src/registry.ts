@@ -3,7 +3,7 @@
 // Row mapping is separated from the query so the mapping is testable without a
 // database. `loadUnits` is the only function here that does I/O.
 
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import type { UnitId, UnitTier, VehicleClass } from "@scdrone/commands";
 
 /** A row of the `units` table, exactly as Postgres returns it. */
@@ -49,7 +49,7 @@ export function rowToUnitRecord(row: UnitRow): UnitRecord {
 }
 
 /** Load every unit. Small fleets; no pagination. */
-export async function loadUnits(pool: Pool): Promise<UnitRecord[]> {
+export async function loadUnits(pool: Db): Promise<UnitRecord[]> {
   const { rows } = await pool.query<UnitRow>(
     `SELECT id, name, vehicle_class, tier, intent_verbs, sysid FROM units ORDER BY sysid`,
   );
@@ -90,7 +90,7 @@ function asConflict(err: unknown, u: { name: string; sysid: number }): never {
   throw err;
 }
 
-export async function insertUnit(pool: Pool, unit: NewUnit): Promise<UnitRecord> {
+export async function insertUnit(pool: Db, unit: NewUnit): Promise<UnitRecord> {
   try {
     const { rows } = await pool.query<UnitRow>(
       `INSERT INTO units (name, vehicle_class, tier, sysid) VALUES ($1, $2, $3, $4)
@@ -104,7 +104,7 @@ export async function insertUnit(pool: Pool, unit: NewUnit): Promise<UnitRecord>
 }
 
 export async function updateUnit(
-  pool: Pool,
+  pool: Db,
   id: string,
   patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass },
 ): Promise<UnitRecord | null> {
@@ -124,7 +124,7 @@ export async function updateUnit(
   }
 }
 
-export async function deleteUnit(pool: Pool, id: string): Promise<boolean> {
+export async function deleteUnit(pool: Db, id: string): Promise<boolean> {
   const { rowCount } = await pool.query(`DELETE FROM units WHERE id = $1`, [id]);
   return (rowCount ?? 0) > 0;
 }

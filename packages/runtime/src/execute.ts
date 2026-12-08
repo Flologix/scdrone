@@ -7,14 +7,14 @@
 // slowly stop agreeing about what is allowed.
 
 import { check, type Envelope, type Order, type Verdict, type WorldState } from "@scdrone/commands";
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import { dispatch, type DispatchResult } from "./dispatch.js";
 import type { Publisher } from "./mqttClient.js";
 import { orderLogRow, writeOrder } from "./orders.js";
 import type { UnitRecord } from "./registry.js";
 
 export type ExecuteDeps = {
-  pool: Pool;
+  pool: Db;
   publisher: Publisher;
   units: readonly UnitRecord[];
   commandPrefix: string;

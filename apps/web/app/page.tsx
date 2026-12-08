@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as MlMap } from "maplibre-gl";
 import type { Command, FormationId } from "@scdrone/commands";
 import { MapView } from "@/src/map/MapView";
@@ -40,8 +40,11 @@ export default function Home() {
 
   const onReady = useCallback((m: MlMap) => setMap(m), []);
 
-  // The map speaks sysids; the API speaks unit ids. Fetch the mapping once.
-  useEffect(() => {
+  // The map speaks sysids; the API speaks unit ids. Fetched on load, and again whenever an
+  // aircraft is heard that the mapping does not know — one that just registered itself.
+  const lastRegistryFetch = useRef(0);
+  const loadRegistry = useCallback(() => {
+    lastRegistryFetch.current = Date.now();
     void fetch("/api/command")
       .then((r) => r.json())
       .then((b: { units: Array<{ id: string; name: string; sysid: number | null }> }) => {
@@ -56,6 +59,11 @@ export default function Home() {
       })
       .catch(() => setLastVerdict({ verdict: "error", detail: "could not load unit registry" }));
   }, []);
+  useEffect(() => loadRegistry(), [loadRegistry]);
+  useEffect(() => {
+    const unknown = roster.some((r) => idBySysid[r.sysid] == null);
+    if (unknown && Date.now() - lastRegistryFetch.current > 3_000) loadRegistry();
+  }, [roster, idBySysid, loadRegistry]);
 
   const ghosts = useGhosts(store, selected, idBySysid, pending);
 

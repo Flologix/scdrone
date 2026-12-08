@@ -1,0 +1,19 @@
+{
+  "name": "@scdrone/link",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1",
+    "node-mavlink": "^2.3.0",
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8"
+  }
+}

@@ -11,7 +11,7 @@ export type MqttLike = {
   publish(
     topic: string,
     payload: string,
-    opts: { qos: 0 | 1 | 2 },
+    opts: { qos: 0 | 1 | 2; retain?: boolean },
     cb?: (err?: Error) => void,
   ): void;
   subscribe(

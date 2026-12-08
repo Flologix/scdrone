@@ -29,7 +29,7 @@ import {
   type Command, type ContinuousCommand, type Envelope, type Issuer, type Order,
   type TelemetrySample, type UnitTarget, type Verdict, type WorldState,
 } from "@scdrone/commands";
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import { dispatch } from "./dispatch.js";
 import { executeOrder, type ExecuteResult } from "./execute.js";
 import type { Publisher } from "./mqttClient.js";
@@ -39,7 +39,7 @@ import {
 import type { UnitRecord } from "./registry.js";
 
 export type FleetDeps = {
-  pool: Pool;
+  pool: Db;
   publisher: Publisher;
   commandPrefix: string;
   world: () => Promise<WorldState>;
