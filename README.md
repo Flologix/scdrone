@@ -23,6 +23,10 @@ Flies real aircraft today via MAVLink, verified end to end against ArduPilot SIT
 
 ---
 
+**Documentation:** [the scdrone library](docs/README.md) — getting started, connecting
+aircraft, flying, spoken orders, agents, safety, and full references for the MCP tools,
+HTTP API and configuration.
+
 ## Quick start
 
 Needs only Docker. Three simulated ArduPilot copters included. (Verified on Linux x86_64;
