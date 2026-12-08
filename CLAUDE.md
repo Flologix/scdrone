@@ -106,6 +106,16 @@ apps/
   the link service as a retained MQTT message. No units are seeded; an unknown sysid
   registers itself (`runtime.ts`, `SCDRONE_AUTO_REGISTER=0` disables).
 
+**Desktop app** (`apps/desktop/src/main.js`, `npm run dist -w @scdrone/desktop`): Electron
+spawns local.js as a child on its own binary (`ELECTRON_RUN_AS_NODE`). Keep it that way —
+with the stack in the main process, a stalled window stopped the broker accepting (23
+queued MQTT connections, web 500s), and a stopped GCS heartbeat trips FS_GCS on a real
+aircraft. The child exits when its stdin closes (the only signal that reaches it on
+Windows); `stop()` returns one shared promise (stdin raises both `end` and `close`) and
+kills each child's process group (Next's worker ignores SIGTERM). `stage.mjs` builds Next
+`standalone` with the developer's `.env*` set aside (NEXT_PUBLIC_* would be inlined), and
+`after-pack.cjs` copies the server in because electron-builder prunes its node_modules.
+
 Both flew `motion-check.mjs` 12/12 against the same SITL (closest approach 8.1 m via
 MAVProxy, 8.5 m via the link service).
 

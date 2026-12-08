@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
@@ -5,6 +6,13 @@ const config: NextConfig = {
   // where the status readout lives. It is dev-only, but it obscures the one panel an
   // operator checks before acting.
   devIndicators: false,
+  // Desktop builds only (SCDRONE_STANDALONE=1, set by apps/desktop/scripts/stage.mjs): a
+  // self-contained server in .next/standalone with just the files it needs, instead of
+  // the whole workspace's node_modules. Traced from the repo root so the workspace
+  // packages land inside it. Off otherwise — the Docker image runs `next start`.
+  ...(process.env.SCDRONE_STANDALONE === "1"
+    ? { output: "standalone" as const, outputFileTracingRoot: path.join(__dirname, "../..") }
+    : {}),
   // The workspace packages ship TypeScript sources, not built JS.
   transpilePackages: ["@scdrone/commands", "@scdrone/runtime"],
   // PGlite loads its WASM and data files from its own package directory at runtime;

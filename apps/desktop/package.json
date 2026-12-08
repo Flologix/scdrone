@@ -7,7 +7,10 @@
   "main": "src/local.js",
   "scripts": {
     "start": "node src/local.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "electron": "electron src/main.js",
+    "stage": "node scripts/stage.mjs",
+    "dist": "node scripts/stage.mjs && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
     "@scdrone/link": "*",
@@ -15,6 +18,8 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
     "vitest": "^2.1.8"
   }
 }

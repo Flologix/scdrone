@@ -10,3 +10,6 @@ dist/
 mav.parm
 mav.tlog
 mav.tlog.raw
+
+# desktop app staging and installers (apps/desktop/scripts/stage.mjs, electron-builder)
+apps/desktop/build/

@@ -78,6 +78,18 @@ Support/scdrone` (macOS) or `%APPDATA%\scdrone` (Windows); `SCDRONE_DATA_DIR` ov
 The ports are the Docker stack's, so stop that first. On Linux, a serial port needs your
 user in the `dialout` group.
 
+#### As a desktop app
+
+```bash
+npm run dist -w @scdrone/desktop     # → apps/desktop/build/dist/scdrone-<version>-x86_64.AppImage
+```
+
+The same stack in an Electron window. It bundles its own Node, so the installed app needs
+nothing else. The flight stack runs as a separate process from the window, so a frozen
+UI never stops the link to the aircraft, and it shuts down with the app however the app
+ends. Linux AppImage is built and tested; the macOS (`dmg`) and Windows (`nsis`) targets are
+configured but must be built on those systems, and are not yet tried.
+
 ### Development setup
 
 For working on the code: Docker for Postgres and MQTT, the bridge and `next dev` on the

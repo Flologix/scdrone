@@ -1,0 +1,30 @@
+# Packs apps/desktop/build/app (scripts/stage.mjs) into installers.
+#   npm run dist -w @scdrone/desktop
+appId: ai.flologix.scdrone
+productName: scdrone
+artifactName: "${productName}-${version}-${arch}.${ext}"
+directories:
+  app: build/app
+  output: build/dist
+electronVersion: 39.8.10
+# The binary npm already installed, rather than downloading it again.
+electronDist: ../../node_modules/electron/dist
+# Not in an asar archive: the bridge and web server are separate Node processes that
+# read their own files, and the web server's PGlite reads its WASM from disk.
+asar: false
+# serialport ships N-API prebuilds, which Electron loads as is.
+npmRebuild: false
+linux:
+  target: [AppImage]
+  category: Utility
+mac:
+  target: [dmg]
+  category: public.app-category.utilities
+win:
+  target: [nsis]
+# The standalone web server ships beside the app, not in it: electron-builder prunes every
+# node_modules folder outside the app's own dependency tree — in extraResources too,
+# whatever the filter says — and the server's private one (next, react, PGlite) is exactly
+# that. scripts/after-pack.cjs copies it in verbatim instead.
+files: ["**/*", "!web/**"]
+afterPack: scripts/after-pack.cjs

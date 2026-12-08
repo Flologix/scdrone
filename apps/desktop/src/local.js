@@ -38,8 +38,38 @@ export function defaultDataDir() {
 }
 
 /**
+ * Where the pieces are. Two layouts: this repository, and the packaged app that
+ * apps/desktop/scripts/stage.mjs assembles (a standalone Next server, no workspace).
+ * `web` builds the child's argv for a port and bind address.
+ */
+export function repoPaths(root = ROOT) {
+  return {
+    bridge: path.join(root, "packages/bridge/src/bridge.js"),
+    schemaSql: path.join(root, "db/init.sql"),
+    web: (port, bind) => ({
+      args: [path.join(root, "node_modules/next/dist/bin/next"), "start", "-p", String(port), "-H", bind],
+      cwd: path.join(root, "apps/web"),
+      env: {},
+    }),
+  };
+}
+
+/** `webRoot`: the standalone server — inside `root` when staged, in resources/ when packed. */
+export function stagedPaths(root, webRoot = path.join(root, "web")) {
+  return {
+    bridge: path.join(root, "bridge/src/bridge.js"),
+    schemaSql: path.join(root, "db/init.sql"),
+    web: (port, bind) => ({
+      args: [path.join(webRoot, "apps/web/server.js")],
+      cwd: path.join(webRoot, "apps/web"),
+      env: { PORT: String(port), HOSTNAME: bind },
+    }),
+  };
+}
+
+/**
  * @param {{
- *   root?: string, dataDir?: string,
+ *   paths?: ReturnType<typeof repoPaths>, dataDir?: string,
  *   bind?: string,                  // 127.0.0.1 unless told otherwise: /api/mcp flies aircraft
  *   ports?: { web?: number, mqtt?: number, mqttWs?: number, bridgeUdp?: number },
  *   node?: { command: string, env?: Record<string, string> },  // how to run a child Node
@@ -47,7 +77,7 @@ export function defaultDataDir() {
  * }} [opts]
  */
 export async function start(opts = {}) {
-  const root = opts.root ?? ROOT;
+  const paths = opts.paths ?? repoPaths();
   const dataDir = opts.dataDir ?? defaultDataDir();
   const bind = opts.bind ?? process.env.SCDRONE_BIND ?? "127.0.0.1";
   const ports = { web: 3210, mqtt: 1884, mqttWs: 9002, bridgeUdp: 14560, ...opts.ports };
@@ -78,7 +108,12 @@ export async function start(opts = {}) {
   // ── bridge and web ──
   const children = [];
   const child = (name, args, cwd, env) => {
-    const p = spawn(node.command, args, { cwd, env: { ...process.env, ...node.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    // Its own process group (Unix), so stopping it stops what it started: Next's launcher
+    // forks a worker, and killing only the launcher left the worker running.
+    const p = spawn(node.command, args, {
+      cwd, env: { ...process.env, ...node.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
     const prefix = (buf) => { for (const line of buf.toString().split("\n")) if (line.trim()) log(`[${name}] ${line}`); };
     p.stdout.on("data", prefix);
     p.stderr.on("data", prefix);
@@ -87,7 +122,7 @@ export async function start(opts = {}) {
     return p;
   };
 
-  child("bridge", [path.join(root, "packages/bridge/src/bridge.js")], root, {
+  child("bridge", [paths.bridge], path.dirname(paths.bridge), {
     MQTT_URL: mqttUrl,
     MAVLINK_UDP_HOST: "127.0.0.1",
     MAVLINK_UDP_PORT: String(ports.bridgeUdp),
@@ -95,10 +130,11 @@ export async function start(opts = {}) {
     MAVLINK_BRIDGE_DB_WRITES: "0",
   });
 
-  const webDir = path.join(root, "apps/web");
-  child("web", [path.join(root, "node_modules/next/dist/bin/next"), "start", "-p", String(ports.web), "-H", bind], webDir, {
+  const web = paths.web(ports.web, bind);
+  child("web", web.args, web.cwd, {
+    ...web.env,
     DATABASE_URL: `pglite://${path.join(dataDir, "db")}`,
-    SCDRONE_SCHEMA_SQL: path.join(root, "db/init.sql"),
+    SCDRONE_SCHEMA_SQL: paths.schemaSql,
     MQTT_URL: mqttUrl,
     // Fallbacks only: the site_config row is what the envelope is read from.
     SCDRONE_HOME_LAT: process.env.SCDRONE_HOME_LAT ?? "-35.363262",
@@ -110,17 +146,38 @@ export async function start(opts = {}) {
   const ready = waitForHttp(`${url}/api/command`, 90_000);
 
   let stopping = false;
-  async function stop() {
-    if (stopping) return;
+  /** @type {Promise<void> | null} */
+  let stopped = null;
+  // Every caller gets the same promise. stdin raises both "end" and "close"; a second
+  // call that returned at once let its caller exit while the children were still running.
+  function stop() {
     stopping = true;
-    for (const p of children) p.kill("SIGTERM");
-    await links.close().catch(() => {});
-    await new Promise((r) => broker.close(r));
-    tcp.close();
-    wsHttp.close();
+    stopped ??= (async () => {
+      await Promise.all(children.map(stopTree));
+      await links.close().catch(() => {});
+      await new Promise((r) => broker.close(r));
+      tcp.close();
+      wsHttp.close();
+    })();
+    return stopped;
   }
 
   return { url, ready, stop, dataDir };
+}
+
+/** Stop a child and everything it started; SIGKILL whatever is still there after 3 s. */
+function stopTree(p) {
+  if (p.exitCode != null || p.signalCode != null) return Promise.resolve();
+  const gone = new Promise((r) => p.once("exit", r));
+  const signal = (sig) => {
+    try {
+      if (process.platform === "win32") spawn("taskkill", ["/pid", String(p.pid), "/T", ...(sig === "SIGKILL" ? ["/F"] : [])]);
+      else process.kill(-p.pid, sig);
+    } catch { /* already gone */ }
+  };
+  signal("SIGTERM");
+  const force = setTimeout(() => signal("SIGKILL"), 3_000);
+  return gone.finally(() => { clearTimeout(force); signal("SIGKILL"); });
 }
 
 function inUse(port, host) {
@@ -140,9 +197,28 @@ async function waitForHttp(url, ms) {
 }
 
 // Run directly: start, say where, stop cleanly on Ctrl-C.
+//
+// The desktop app runs this as its own process (main.js) so the flight stack never shares
+// an event loop with the window, and tells it where things are through the environment:
+//   SCDRONE_APP_ROOT, SCDRONE_WEB_ROOT   the packaged layout (else: this repository)
+//   SCDRONE_WATCH_STDIN=1                exit when stdin closes — i.e. when the app that
+//                                        started us is gone, however it went. Signals do not
+//                                        reach a child on Windows; a closed pipe does.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = await start().catch((err) => { console.error(`[local] ${err.message}`); process.exit(1); });
+  const env = process.env;
+  const paths = env.SCDRONE_APP_ROOT ? stagedPaths(env.SCDRONE_APP_ROOT, env.SCDRONE_WEB_ROOT) : repoPaths();
+  const node = env.SCDRONE_CHILD_ELECTRON === "1" ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } } : undefined;
+  const app = await start({ paths, node }).catch((err) => { console.error(`[local] ${err.message}`); process.exit(1); });
   console.log(`[local] data in ${app.dataDir}`);
-  app.ready.then(() => console.log(`\n  scdrone is up: ${app.url}\n`), (err) => console.error(`[local] ${err.message}`));
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => app.stop().then(() => process.exit(0)));
+  app.ready.then(() => console.log(`\n  scdrone is up: ${app.url}\n`), (err) => { console.error(`[local] ${err.message}`); process.exit(1); });
+  const quit = () => app.stop().then(() => process.exit(0));
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, quit);
+  if (env.SCDRONE_WATCH_STDIN === "1") {
+    // The parent is gone, so is the reader of our output: the next log line raises EPIPE,
+    // and unhandled, that crashed this process halfway through stopping its children.
+    for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
+    process.stdin.on("close", quit);
+    process.stdin.on("end", quit);
+    process.stdin.resume();
+  }
 }
