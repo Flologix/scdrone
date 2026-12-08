@@ -1,14 +1,20 @@
 # Spoken orders
 
-Hold **V**, say the order, let go.
+Hold **V**, wait for **LISTENING**, say the order, let go — it is sent.
 
 > *"Group two, move north two hundred metres."*
-> → the voice bar reads back **Group 2, 2 aircraft: move north 200 metres**
-> → say *"confirm"* (or press **Enter**) and it flies.
+> → **HEARING…** for a second or two
+> → **sent · Group 2, 2 aircraft: move north 200 metres**
 
-**Halt** and **land** go out the moment you let go — they only ever bring aircraft to rest,
-and an emergency stop must not wait for a confirmation. Everything else is read back first
-and waits for **"confirm"** / **Enter**, or **"cancel"** / **Esc** to drop it.
+Like a radio: hold to talk, let go to transmit. Every spoken order still passes the safety
+checks — a misheard "two thousand metres" is refused by the geofence — and *"halt"*
+always works.
+
+### Confirming first (optional)
+
+**Esc → Controls → Confirm spoken orders before sending.** With it on, an order is read
+back and the chip says **SAY CONFIRM**; it flies on **"confirm"** / **Enter**, and is dropped
+on **"cancel"** / **Esc**. Halt and land never wait, either way.
 
 You can also click and hold the **HOLD V TO TALK** button, or type an order into the voice
 bar and press Enter — the same words work.
@@ -66,6 +72,9 @@ after the map opens; until then the bar reads **LOADING SPEECH…**.
 
 ## Microphone
 
+- The microphone opens on your first press of V and **stays open** while scdrone runs, so
+  later presses start recording instantly instead of clipping your first word. Your
+  system's microphone indicator stays on meanwhile.
 - **Desktop app**: allowed automatically, for scdrone's own page only.
 - **Browser**: the browser asks the first time.
 - The bar shows **LISTENING** while recording and **HEARING…** while transcribing. If it shows

@@ -86,12 +86,13 @@ version is generated from it, so they always match:
 |---|---|---|
 | `docs/art/banner.txt` / `.ans` (56×23) | `make-banner.py` | `scripts/dev-up.sh` |
 | `docs/art/banner-compact.txt` / `.ans` (62×6) | `make-banner.py` | the launcher's "scdrone is up" |
-| `apps/desktop/assets/icon.svg` → `icon.png` | `make-icon.py` | the app icon |
+| `apps/desktop/assets/icon.svg` → `icon.png`, `apps/web/app/icon.png` | `make-icon.py` | the app icon; the browser tab's favicon |
 | `docs/images/scdrone-banner.svg` → `.png` | `make-banner-png.py` | the README |
 
 ```bash
 python3 docs/art/make-banner.py
-python3 docs/art/make-icon.py && rsvg-convert -w 1024 -h 1024 apps/desktop/assets/icon.svg -o apps/desktop/assets/icon.png
+python3 docs/art/make-icon.py && rsvg-convert -w 1024 -h 1024 apps/desktop/assets/icon.svg -o apps/desktop/assets/icon.png \
+  && rsvg-convert -w 512 -h 512 apps/desktop/assets/icon.svg -o apps/web/app/icon.png
 python3 docs/art/make-banner-png.py && rsvg-convert -w 2560 docs/images/scdrone-banner.svg -o docs/images/scdrone-banner.png
 ```
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The app icon: drone.py's top-down quad as pixel art on a dark rounded tile.
 
-Writes apps/desktop/assets/icon.svg; render the PNG with
+Writes apps/desktop/assets/icon.svg; render the PNGs with
   rsvg-convert -w 1024 -h 1024 apps/desktop/assets/icon.svg -o apps/desktop/assets/icon.png
+  rsvg-convert -w 512 -h 512 apps/desktop/assets/icon.svg -o apps/web/app/icon.png
+The second is the web app's favicon (Next serves app/icon.png as one).
 
 Same geometry as the terminal banners, so the icon, the README banner and the
 terminal all show one drone.

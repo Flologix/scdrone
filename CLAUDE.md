@@ -183,7 +183,11 @@ proves the flow against SITL (needs the link service, i.e. the desktop stack).
 `commands/voice.ts` (`parseUtterance`, pure, 41 tests incl. real Whisper transcripts)
 turns words into Commands; `apps/web/src/voice/` captures push-to-talk (V) and runs
 whisper-tiny.en in a Web Worker on onnxruntime-web. **Grammar, not a model** — the same
-lesson as `move`. Halt/land dispatch at once; everything else waits for "confirm"/Enter.
+lesson as `move`. Release-to-send by default (the confirm-first version read as a hang
+in use); confirm is an operator toggle in Esc → Controls. The microphone stays open after
+the first press — opening it per press let a release arrive before recording began, and
+the recording never stopped (stuck on LISTENING 40 s on a busy machine). The STT worker
+has an error handler and a 30 s timeout, so a dead worker shows instead of hanging.
 `apps/web/scripts/voice-assets.mjs` (run by `npm run build`) copies the WASM runtime and
 downloads the model into `public/voice/` so it works offline; transformers.js would
 otherwise fetch both from CDNs. Measured on Piper-synthesised orders: tiny.en ~0.7 s per
