@@ -265,3 +265,45 @@ describe("modes the bridge can resolve", () => {
     }
   });
 });
+
+describe("vehicle types", () => {
+  const as = (vehicleClass: UnitRecord["vehicleClass"]): UnitRecord => ({ ...wp("v", 7), vehicleClass });
+  const send = async (command: Command, unit: UnitRecord, t: UnitTarget = target("v", 45, 20)) => {
+    const { pub, sent } = recorder();
+    await dispatch(command, [t], [unit], pub, { commandPrefix: "gcs/commands" });
+    return sent;
+  };
+
+  test("halt and land use each vehicle's own mode numbers", async () => {
+    expect((await send({ verb: "halt", units: ["v"] }, as("rover")))[0]!.payload).toEqual({ custom_mode: 4 });       // HOLD
+    expect((await send({ verb: "halt", units: ["v"] }, as("fixed_wing")))[0]!.payload).toEqual({ custom_mode: 12 }); // LOITER
+    expect((await send({ verb: "land", units: ["v"] }, as("fixed_wing")))[0]!.payload).toEqual({ custom_mode: 11 }); // RTL
+    expect((await send({ verb: "halt", units: ["v"] }, as("multicopter")))[0]!.payload).toEqual({ mode: "BRAKE" });
+  });
+
+  test("a plane's takeoff asks for the plane's GUIDED (15), never the copter's (4 — ArduPlane's ACRO)", async () => {
+    const sent = await send({ verb: "takeoff", units: ["v"], alt: 40 }, as("fixed_wing"));
+    expect(sent[0]).toMatchObject({ topic: "gcs/commands/drone/7/mode", payload: { custom_mode: 15 } });
+  });
+
+  test("what a vehicle cannot do sends nothing at all", async () => {
+    expect(await send({ verb: "land", units: ["v"] }, as("rover"))).toEqual([]);
+    expect(await send({ verb: "takeoff", units: ["v"], alt: 20 }, as("rover"))).toEqual([]);
+    expect(await send({ verb: "look_at", units: ["v"], at: { lat: 45, lng: -75 } }, as("fixed_wing"))).toEqual([]);
+  });
+
+  test("no rover or plane is ever sent a copter mode name, whatever the verb", async () => {
+    const commands: Command[] = [
+      { verb: "halt", units: ["v"] }, { verb: "land", units: ["v"] }, { verb: "takeoff", units: ["v"], alt: 30 },
+      { verb: "goto", units: ["v"], at: { lat: 45, lng: -75 } }, { verb: "move", units: ["v"], bearingDeg: 90, distanceM: 50 },
+      { verb: "orbit", units: ["v"], around: { lat: 45, lng: -75 }, radius: 100 },
+    ];
+    for (const cls of ["rover", "fixed_wing"] as const) {
+      for (const c of commands) {
+        for (const m of await send(c, as(cls))) {
+          expect(m.payload, `${cls} ${c.verb}`).not.toHaveProperty("mode");
+        }
+      }
+    }
+  });
+});

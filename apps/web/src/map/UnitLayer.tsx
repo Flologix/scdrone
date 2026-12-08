@@ -95,7 +95,7 @@ export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, id
         // operator has it selected, are separate facts.
         const ownerId = own[ids[sysid] ?? ""] ?? null;
         if (ownerId) drawOwnerHalo(ctx, p.x, p.y, agentColor(ownerId));
-        drawUnit(ctx, p.x, p.y, s.headingDeg, color, sel.has(sysid));
+        drawUnit(ctx, p.x, p.y, s.headingDeg, color, sel.has(sysid), s.vehicleClass ?? "multicopter");
       }
 
       if (mq) drawMarquee(ctx, mq.x1, mq.y1, mq.x2, mq.y2);

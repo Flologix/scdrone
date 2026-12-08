@@ -50,6 +50,10 @@ export function Roster({ roster, selected, onSelect }: RosterProps) {
               style={{ background: unitColor({ stale: u.stale, armed: u.armed, batteryPct: u.batteryPct }) }}
             />
             <span style={{ width: 26 }}>{u.sysid}</span>
+            {/* What kind of vehicle — only when it is not the multicopter everyone assumes. */}
+            <span style={{ width: 34, color: "var(--dim)", fontSize: 9.5, letterSpacing: ".06em" }}>
+              {u.vehicleClass === "fixed_wing" ? "PLANE" : u.vehicleClass === "rover" ? "ROVER" : ""}
+            </span>
             <span style={{ width: 52, color: "var(--muted)" }}>
               {u.altRelM == null ? "—" : `${u.altRelM.toFixed(0)} m`}
             </span>

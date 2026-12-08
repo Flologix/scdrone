@@ -10,7 +10,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl procps lib
  && pip install --no-cache-dir --no-deps MAVProxy \
  && mkdir -p /sitl \
  && curl -fsSLo /sitl/arducopter https://firmware.ardupilot.org/Copter/${ARDUPILOT_CHANNEL}/SITL_x86_64_linux_gnu/arducopter \
- && chmod +x /sitl/arducopter \
- && curl -fsSLo /sitl/copter.parm https://raw.githubusercontent.com/ArduPilot/ardupilot/master/Tools/autotest/default_params/copter.parm
+ && curl -fsSLo /sitl/arduplane https://firmware.ardupilot.org/Plane/${ARDUPILOT_CHANNEL}/SITL_x86_64_linux_gnu/arduplane \
+ && curl -fsSLo /sitl/ardurover https://firmware.ardupilot.org/Rover/${ARDUPILOT_CHANNEL}/SITL_x86_64_linux_gnu/ardurover \
+ && chmod +x /sitl/arducopter /sitl/arduplane /sitl/ardurover \
+ && for v in copter plane rover; do \
+      curl -fsSLo /sitl/$v.parm https://raw.githubusercontent.com/ArduPilot/ardupilot/master/Tools/autotest/default_params/$v.parm; \
+    done
 COPY docker/sitl-entrypoint.sh /sitl/entrypoint.sh
 ENTRYPOINT ["/sitl/entrypoint.sh"]

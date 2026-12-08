@@ -92,3 +92,7 @@ export { formationOffsets } from "./formationOffsets.js";
 
 export { closestApproach, DEFAULT_HORIZON_S, type Approach, type Kinematic } from "./cpa.js";
 export { normalize as normalizeUtterance, parseUtterance, readNumber, voiceReply, VOICE_DEFAULTS, type VoiceContext, type VoiceResult, type VoiceUnit } from "./voice.js";
+export {
+  ARDUPILOT_MODES, HALT_MODE, LAND_MODE, ORBIT_MIN_RADIUS_M, PLATFORM_MODES, RECOVERY_VERB, SUPPORTED_VERBS,
+  unsupportedReason, VEHICLE_LABEL,
+} from "./vehicles.js";

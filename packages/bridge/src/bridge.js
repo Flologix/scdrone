@@ -477,6 +477,28 @@ const COPTER_MODE_NAMES = Object.fromEntries(
   Object.entries(COPTER_MODES).map(([k, v]) => [v, k])
 );
 
+/*
+ * scdrone, telemetry path only: mode names for the other vehicle types. Copter numbers
+ * mean different modes on Plane and Rover — 17 is BRAKE on a copter and QSTABILIZE on a
+ * quadplane — so a mode number is named by the vehicle's own table. Commands still go
+ * through COPTER_MODES; scdrone sends rovers and planes numeric custom_modes.
+ */
+const PLANE_MODE_NAMES = {
+  0: "MANUAL", 1: "CIRCLE", 2: "STABILIZE", 3: "TRAINING", 4: "ACRO", 5: "FBWA", 6: "FBWB",
+  7: "CRUISE", 8: "AUTOTUNE", 10: "AUTO", 11: "RTL", 12: "LOITER", 13: "TAKEOFF", 14: "AVOID_ADSB",
+  15: "GUIDED", 17: "QSTABILIZE", 18: "QHOVER", 19: "QLOITER", 20: "QLAND", 21: "QRTL",
+  22: "QAUTOTUNE", 23: "QACRO", 24: "THERMAL", 25: "LOITER_ALT_QLAND",
+};
+const ROVER_MODE_NAMES = {
+  0: "MANUAL", 1: "ACRO", 3: "STEERING", 4: "HOLD", 5: "LOITER", 6: "FOLLOW", 7: "SIMPLE",
+  8: "DOCK", 9: "CIRCLE", 10: "AUTO", 11: "RTL", 12: "SMART_RTL", 15: "GUIDED",
+};
+function modeNameFor(mavType, customMode) {
+  const cls = vehicleClassFromMavType(mavType ?? 0);
+  const table = cls === "fixed_wing" ? PLANE_MODE_NAMES : cls === "rover" ? ROVER_MODE_NAMES : COPTER_MODE_NAMES;
+  return table[customMode];
+}
+
 /**
  * @param {Record<string, unknown>} o
  * @returns {number | null}
@@ -1086,9 +1108,15 @@ function onMavlinkTelemetryPacket(mq, packet) {
     }
     if (v.lastBatPct != null) payload.battery_percent = v.lastBatPct;
     payload.armed = !!v.armed;
+    // scdrone: what kind of vehicle this is, from its HEARTBEAT, so the platform can
+    // treat a plane or a rover as one — and name its mode from the right table.
+    if (v.mavType) {
+      payload.mav_type = v.mavType;
+      payload.vehicle_class = vehicleClassFromMavType(v.mavType);
+    }
     if (typeof v.apCustomMode === "number") {
       payload.mode_id = v.apCustomMode;
-      const name = COPTER_MODE_NAMES[v.apCustomMode];
+      const name = modeNameFor(v.mavType, v.apCustomMode);
       if (name) payload.mode = name;
     }
     if (typeof v.lastEkfOk === "boolean") payload.ekf_ok = v.lastEkfOk;

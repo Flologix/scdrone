@@ -25,6 +25,7 @@
 // hard-limit check the order passed.
 
 import {
+  PLATFORM_MODES, RECOVERY_VERB, type VehicleClass,
   clearLandingSpot, distanceMeters, isContinuous, landingBlockers, orbitPhases, orbitStep, plan, targetViolations,
   type Command, type ContinuousCommand, type Envelope, type Issuer, type Order,
   type TelemetrySample, type UnitTarget, type Verdict, type WorldState,
@@ -121,12 +122,10 @@ const STATUS_WORTH_SHOWING = 4;
 
 /** Below this altitude an armed aircraft is on the ground, not flying. */
 const AIRBORNE_MIN_ALT_M = 1;
-/**
- * The modes this platform flies in. The watchdog leaves every other mode alone: LAND and
- * RTL are already recovering, and a manual mode (LOITER, ALT_HOLD…) means someone on a
- * radio has the aircraft — yanking it into LAND under them is not a safety feature.
- */
-const PLATFORM_MODES = new Set(["GUIDED", "BRAKE"]);
+// The modes this platform flies each kind of vehicle in are PLATFORM_MODES (vehicles.ts).
+// The watchdog leaves every other mode alone: LAND and RTL are already recovering, and a
+// manual mode (LOITER on a copter, ALT_HOLD…) means someone on a radio has it — yanking
+// it into LAND under them is not a safety feature.
 /**
  * A watchdog landing that was refused or failed is retried this often, not every tick.
  * Short, because the commonest refusal is min_spacing — the aircraft is passing over a
@@ -505,13 +504,15 @@ export class Fleet {
   async #watchBatteries(): Promise<void> {
     const now = this.#now();
     const envelope = await this.#deps.envelope();
-    const due: Array<{ unitId: string; why: string }> = [];
+    const due: Array<{ unitId: string; why: string; cls: VehicleClass }> = [];
 
     for (const u of this.#unitCache) {
+      const cls = u.vehicleClass;
       const s = this.#deps.sample(u.sysid);
       if (!s || s.batteryPct == null || now - s.receivedAt > STALE_MS) continue;
-      if (!s.armed || (s.altRelM ?? 0) < AIRBORNE_MIN_ALT_M) continue;
-      if (!s.mode || !PLATFORM_MODES.has(s.mode)) continue;
+      // "In use": an aircraft in the air, or a rover that is armed (it never leaves the ground).
+      if (!s.armed || (cls !== "rover" && (s.altRelM ?? 0) < AIRBORNE_MIN_ALT_M)) continue;
+      if (!s.mode || !PLATFORM_MODES[cls].has(s.mode)) continue;
 
       const belowFloor = envelope.batteryFloorPct > 0 && s.batteryPct < envelope.batteryFloorPct;
       if (!belowFloor && s.batteryPct >= envelope.batteryReservePct) continue;
@@ -519,23 +520,30 @@ export class Fleet {
       const owner = this.#orders.get(this.#owner.get(u.id) ?? "");
       if (!belowFloor && owner?.approved) continue;
       const ownState = owner?.status.units.find((p) => p.unitId === u.id)?.state;
-      // Already landing: the mode has not caught up with the order yet.
-      if (owner?.status.command.verb === "land" && ownState && !LANDING_FAILED.has(ownState)) continue;
+      // Already recovering (landing; a rover stopping): the mode has not caught up yet.
+      if (owner?.status.command.verb === RECOVERY_VERB[cls] && ownState && !LANDING_FAILED.has(ownState)) continue;
       // Moving clear to land: let it get there. Landing mid-transit would drift it back
       // toward what it is moving away from while LAND brakes.
       if (owner?.status.issuedBy.kind === "watchdog" && ownState && !TERMINAL.has(ownState)) continue;
       if (now - (this.#watchdogAt.get(u.id) ?? -Infinity) < WATCHDOG_RETRY_MS) continue;
 
       const [limit, pct] = belowFloor ? ["floor", envelope.batteryFloorPct] : ["reserve", envelope.batteryReservePct];
-      due.push({ unitId: u.id, why: `battery_watchdog: ${u.name} at ${s.batteryPct}%, ${limit} is ${pct}%` });
+      due.push({ unitId: u.id, cls, why: `battery_watchdog: ${u.name} at ${s.batteryPct}%, ${limit} is ${pct}%` });
     }
     if (due.length === 0) return;
+
+    // A rover is stopped, a plane sent home to land (its land is RTL) — neither needs a
+    // clear patch of ground under it. Copters land in place, after moving clear if needed.
+    const rovers = due.filter((d) => d.cls === "rover");
+    const planes = due.filter((d) => d.cls === "fixed_wing");
+    if (rovers.length) await this.#watchdogOrder({ verb: "halt", units: rovers.map((d) => d.unitId) }, rovers.map((d) => ({ ...d, why: `${d.why} — stopping` })), now);
+    if (planes.length) await this.#watchdogOrder({ verb: "land", units: planes.map((d) => d.unitId) }, planes.map((d) => ({ ...d, why: `${d.why} — returning home to land` })), now);
 
     // Land in place whatever has nothing underneath it; move the rest clear first.
     const world = await this.#deps.world();
     const nameOf = (id: string) => this.#unitCache.find((u) => u.id === id)?.name ?? id;
     const inPlace: typeof due = [];
-    for (const d of due) {
+    for (const d of due.filter((x) => x.cls === "multicopter")) {
       const blockers = landingBlockers(d.unitId, world, envelope.minSpacingM);
       if (blockers.length === 0) { inPlace.push(d); continue; }
       const at = clearLandingSpot(d.unitId, envelope, world);

@@ -4,6 +4,8 @@
 // constraint: the chrome stays monochrome so these states are the only colour on
 // screen and read at a glance.
 
+import type { VehicleClass } from "@scdrone/commands";
+
 /** VANTA tokens, plus a per-state ramp for units. */
 export const UNIT_COLORS = {
   /** Armed, healthy, reporting. */
@@ -32,7 +34,12 @@ export function unitColor(s: UnitState): string {
   return s.armed ? UNIT_COLORS.nominal : UNIT_COLORS.idle;
 }
 
-/** A unit marker: filled chevron pointing along its heading, or a dot when unknown. */
+/**
+ * A unit marker, pointing along its heading. The shape says what kind of vehicle it is —
+ * colour stays reserved for state: a chevron for a multicopter, a swept-wing silhouette
+ * for a fixed-wing aircraft, a box with a heading notch for a ground vehicle. With no
+ * heading: a dot, a diamond, a square.
+ */
 export function drawUnit(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -40,6 +47,7 @@ export function drawUnit(
   headingDeg: number | null,
   color: string,
   selected: boolean,
+  vehicleClass: VehicleClass = "multicopter",
 ): void {
   if (selected) {
     ctx.strokeStyle = UNIT_COLORS.signal;
@@ -52,22 +60,39 @@ export function drawUnit(
   ctx.fillStyle = color;
   if (headingDeg == null) {
     ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    if (vehicleClass === "rover") ctx.rect(x - 4.5, y - 4.5, 9, 9);
+    else if (vehicleClass === "fixed_wing") { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); }
+    else ctx.arc(x, y, 5, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
 
-  // Chevron, nose along the heading. Compass degrees: 0 = up (north) on screen.
+  // Nose along the heading. Compass degrees: 0 = up (north) on screen; +x is the nose.
   const rad = (headingDeg - 90) * (Math.PI / 180);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rad);
   ctx.beginPath();
-  ctx.moveTo(9, 0);
-  ctx.lineTo(-6, 6);
-  ctx.lineTo(-3, 0);
-  ctx.lineTo(-6, -6);
-  ctx.closePath();
+  if (vehicleClass === "fixed_wing") {
+    // Fuselage, swept wings, tailplane.
+    ctx.moveTo(11, 0);
+    ctx.lineTo(3, 1.6); ctx.lineTo(-1, 9); ctx.lineTo(-4, 9); ctx.lineTo(-2, 1.6);
+    ctx.lineTo(-7, 1.4); ctx.lineTo(-9, 4.5); ctx.lineTo(-10.5, 4.5); ctx.lineTo(-9.5, 0);
+    ctx.lineTo(-10.5, -4.5); ctx.lineTo(-9, -4.5); ctx.lineTo(-7, -1.4);
+    ctx.lineTo(-2, -1.6); ctx.lineTo(-4, -9); ctx.lineTo(-1, -9); ctx.lineTo(3, -1.6);
+    ctx.closePath();
+  } else if (vehicleClass === "rover") {
+    // A body with a notch cut into its front edge, so the heading reads.
+    ctx.moveTo(8, -5); ctx.lineTo(8, -1.5); ctx.lineTo(5, 0); ctx.lineTo(8, 1.5); ctx.lineTo(8, 5);
+    ctx.lineTo(-7, 5); ctx.lineTo(-7, -5);
+    ctx.closePath();
+  } else {
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-6, 6);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-6, -6);
+    ctx.closePath();
+  }
   ctx.fill();
   ctx.restore();
 }

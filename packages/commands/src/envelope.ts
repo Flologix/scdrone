@@ -10,6 +10,7 @@
 import type { Command, Order, UnitTarget } from "./command.js";
 import { distanceMeters } from "./geodesy.js";
 import { plan } from "./plan.js";
+import { unsupportedReason } from "./vehicles.js";
 import type { LatLng, Meters, UnitId } from "./types.js";
 import { unitsById, type WorldState } from "./world.js";
 
@@ -57,7 +58,8 @@ export type Rule =
   | "battery_reserve"
   | "battery_floor"
   | "max_units"
-  | "unplannable";
+  | "unplannable"
+  | "unsupported";
 
 export type Violation = { rule: Rule; message: string };
 
@@ -100,6 +102,13 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
   // the collision the rule exists for (the watchdog moves clear first, see landing.ts).
   if (RECOVERY_VERBS.has(command.verb)) {
     violations = violations.filter((v) => v.rule !== "geofence" && !(command.verb === "halt" && v.rule === "min_spacing"));
+  }
+
+  // A verb this kind of vehicle cannot carry out — a rover told to take off, a plane to
+  // turn in place — is refused like a hard limit, with the reason (vehicles.ts).
+  for (const unit of unitsById(world, command.units)) {
+    const why = unsupportedReason(command, unit.vehicleClass);
+    if (why) violations.push({ rule: "unsupported", message: `unsupported: ${unit.name} — ${why}` });
   }
 
   // The watchdog is the platform bringing an aircraft down — landing it, or moving it the

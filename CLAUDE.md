@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`, `mixed-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -190,6 +190,34 @@ otherwise fetch both from CDNs. Measured on Piper-synthesised orders: tiny.en ~0
 phrase, base.en ~1.3 s, same transcripts — and base heard "radius" as "radio", which the
 grammar now accepts. Installing transformers needs `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
 on a machine with CUDA 13 (onnxruntime-node's postinstall cannot handle it).
+
+### Vehicle types
+
+Units are `multicopter`, `rover` or `fixed_wing`, reported by the vehicle itself: the
+bridge publishes `vehicle_class`/`mav_type` from HEARTBEAT (a telemetry-path addition),
+and self-registration uses — and corrects the registry to — what the vehicle says.
+`commands/vehicles.ts` is the one place that knows the differences:
+
+- **ArduPilot numbers its modes per vehicle.** Copter GUIDED (4) is ArduPlane's ACRO;
+  Copter BRAKE (17) is a quadplane's QSTABILIZE. The bridge's mode table is copter-only,
+  so dispatch sends copters names (guarded by `dispatch.test.ts`) and rovers/planes
+  numeric `custom_mode` — which the bridge passes straight through. Before this, a
+  plane's takeoff put it in ACRO and armed it. A test asserts no rover or plane is ever
+  sent a mode *name*.
+- halt = BRAKE / HOLD / LOITER; land = LAND / — / RTL (a plane cannot land in place).
+- `check()` refuses what a vehicle cannot do (`unsupported`, with the reason): rovers do
+  not take off or land; planes do not form up, follow, look_at, or orbit tighter than 80 m.
+- The watchdog stops a low rover (halt), sends a low plane home (land → RTL), and
+  copters keep the move-clear-then-land path.
+- The map draws a chevron, a swept-wing silhouette or a notched box; the roster tags
+  PLANE / ROVER.
+
+Verified through the real link service and bridge with emulated MAVLink vehicles (a
+plane and a rover on UDP): registered as fixed_wing/rover, modes named from their own
+tables, and the DO_SET_MODE they received was 12/11/4/15 for plane halt/plane
+land/rover halt/plane takeoff. `scripts/mixed-check.mjs` flies ArduPlane and ArduRover
+SITL (`SITL_PLANES=1 SITL_ROVERS=1 docker compose up -d --build --wait`) — **not yet
+run**: plane takeoff (GUIDED → ARM → NAV_TAKEOFF) is unproven on ArduPlane.
 
 ### What models can and cannot do
 

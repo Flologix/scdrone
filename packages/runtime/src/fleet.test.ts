@@ -15,10 +15,13 @@ const ENV: Envelope = {
 };
 
 /** A small world the test mutates: positions are what the fake telemetry reports. */
-function harness(positions: Record<string, { lat: number; lng: number; alt?: number }>) {
+function harness(
+  positions: Record<string, { lat: number; lng: number; alt?: number }>,
+  classes: Record<string, "multicopter" | "rover" | "fixed_wing"> = {},
+) {
   let now = 1_000_000;
   const units: UnitRecord[] = Object.keys(positions).map((id, i) => ({
-    id, name: id, sysid: i + 1, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+    id, name: id, sysid: i + 1, vehicleClass: classes[id] ?? "multicopter", tier: { tier: "waypoint" },
   }) as UnitRecord);
   const samples = new Map<number, TelemetrySample>();
   const report = (id: string, p: {
@@ -40,7 +43,7 @@ function harness(positions: Record<string, { lat: number; lng: number; alt?: num
       // A unit with no sample is in the world but unplaced, as buildWorldState does it.
       const s = samples.get(u.sysid);
       return {
-        id: u.id, name: u.name, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+        id: u.id, name: u.name, vehicleClass: u.vehicleClass, tier: { tier: "waypoint" },
         position: s ? { lat: s.lat, lng: s.lng } : null, altRelM: s?.altRelM ?? 0,
         velocity: { e: 0, n: 0, u: 0 }, batteryPct: 90, armed: s?.armed ?? false, lastTelemetryAt: s?.receivedAt ?? 0,
       };
@@ -522,6 +525,34 @@ describe("battery watchdog", () => {
     await h.fleet.tick();
     const verbs = h.executed.map((o) => `${o.command.verb}:${o.command.units.join(",")}`).sort();
     expect(verbs).toEqual(["goto:high", "land:low"]);
+  });
+
+  test("a low plane is sent home to land, not moved aside; it is flying in LOITER too", async () => {
+    const parked = { lat: 45.42151, lng: -75.6972 };
+    const h = harness({ p: A, c: parked }, { p: "fixed_wing" });
+    h.report("c", { ...parked, alt: 0, armed: false, mode: "STABILIZE" });
+    h.report("p", { ...A, battery: 15, mode: "LOITER" });
+    await h.fleet.tick();
+    expect(h.executed.map((o) => `${o.command.verb}:${o.command.units.join(",")}`)).toEqual(["land:p"]);
+  });
+
+  test("a low rover is stopped, on the ground, and not stopped again once holding", async () => {
+    const h = harness({ r: { ...A, alt: 0 } }, { r: "rover" });
+    h.report("r", { ...A, alt: 0, battery: 15, mode: "GUIDED" });
+    await h.fleet.tick();
+    expect(h.executed.map((o) => o.command.verb)).toEqual(["halt"]);
+    expect(h.executed[0]!.issuedBy).toEqual({ kind: "watchdog" });
+    h.report("r", { ...A, alt: 0, battery: 14, mode: "HOLD" });
+    h.advance(10_000);
+    await h.fleet.tick();
+    expect(h.executed).toHaveLength(1);
+  });
+
+  test("a disarmed rover is left alone, whatever its battery", async () => {
+    const h = harness({ r: { ...A, alt: 0 } }, { r: "rover" });
+    h.report("r", { ...A, alt: 0, battery: 3, mode: "GUIDED", armed: false });
+    await h.fleet.tick();
+    expect(h.executed).toHaveLength(0);
   });
 
   test("lands every low unit in one audited order", async () => {

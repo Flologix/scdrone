@@ -24,6 +24,25 @@ The map works like a real-time strategy game: select units, then tell them where
 - **Status** (bottom left): whether the live telemetry feed is connected, how many units are
   selected, and the result of the last order.
 
+## Vehicle types
+
+scdrone flies multicopters, fixed-wing aircraft and ground vehicles (rovers, boats). Each
+reports what it is, and is drawn and commanded accordingly:
+
+| | Multicopter | Fixed-wing | Ground vehicle |
+|---|---|---|---|
+| On the map | chevron | swept-wing silhouette | box with a notch at the front |
+| Roster tag | — | PLANE | ROVER |
+| halt | stops and hovers | circles where it is (LOITER) | stops (HOLD) |
+| land | lands where it is | flies home to land (RTL) | — refused |
+| take off | climbs | takes off | — refused |
+| form up, follow, look at | yes | — refused (it cannot stop or turn in place) | yes |
+| orbit | any radius | at least 80 m | any radius |
+
+A refused order says why, e.g. *"unsupported: Rover 21 — ground vehicles do not take off"*.
+Fixed-wing and ground support is tested with emulated vehicles; flights in ArduPlane and
+ArduRover simulation are next.
+
 ## Unit colours
 
 | Colour | Means |
