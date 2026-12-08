@@ -178,6 +178,19 @@ carrying an airborne aircraft (it trips FS_GCS). Setup acts are logged as
 `[mcp:setup] <agent>: …`, not audit rows — they are not orders. `setup-check.mjs`
 proves the flow against SITL (needs the link service, i.e. the desktop stack).
 
+### Voice
+
+`commands/voice.ts` (`parseUtterance`, pure, 41 tests incl. real Whisper transcripts)
+turns words into Commands; `apps/web/src/voice/` captures push-to-talk (V) and runs
+whisper-tiny.en in a Web Worker on onnxruntime-web. **Grammar, not a model** — the same
+lesson as `move`. Halt/land dispatch at once; everything else waits for "confirm"/Enter.
+`apps/web/scripts/voice-assets.mjs` (run by `npm run build`) copies the WASM runtime and
+downloads the model into `public/voice/` so it works offline; transformers.js would
+otherwise fetch both from CDNs. Measured on Piper-synthesised orders: tiny.en ~0.7 s per
+phrase, base.en ~1.3 s, same transcripts — and base heard "radius" as "radio", which the
+grammar now accepts. Installing transformers needs `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
+on a machine with CUDA 13 (onnxruntime-node's postinstall cannot handle it).
+
 ### What models can and cannot do
 
 Measured against Qwen2.5-7B-AWQ when the commander was in-process. Still load-bearing

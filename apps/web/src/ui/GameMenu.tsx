@@ -6,7 +6,7 @@
 // keeps running underneath — aircraft do not pause, and neither does anything flying
 // them — which is why the overlay is translucent: the operator can still see the fleet.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ConnectPanel, useLinks } from "@/src/ui/ConnectPanel";
 
@@ -29,6 +29,8 @@ const CONTROLS: Array<[string, string]> = [
   ["Wheel", "Zoom"],
   ["Ctrl + 1–9", "Save the selection as a group"],
   ["1–9", "Recall a group"],
+  ["Hold V", "Speak an order — “group one move north two hundred”"],
+  ["Enter / Esc", "Confirm / cancel a spoken order"],
   ["Esc / F10", "This menu"],
 ];
 
@@ -37,11 +39,15 @@ type DesktopBridge = { quit: () => Promise<void> };
 const desktop = (): DesktopBridge | null =>
   typeof window === "undefined" ? null : ((window as unknown as { scdroneDesktop?: DesktopBridge }).scdroneDesktop ?? null);
 
-export function useGameMenu() {
+/** `escapeFirst`: something on the HUD that Esc dismisses before it opens the menu. */
+export function useGameMenu(escapeFirst?: () => boolean) {
   const [open, setOpen] = useState(false);
+  const first = useRef(escapeFirst);
+  first.current = escapeFirst;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" && e.key !== "F10") return;
+      if (!open && e.key === "Escape" && first.current?.()) { e.preventDefault(); return; }
       // Esc in a field leaves the field first; a second Esc opens the menu.
       const t = e.target as HTMLElement | null;
       if (!open && t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) { t.blur(); return; }

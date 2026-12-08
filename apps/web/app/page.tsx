@@ -21,6 +21,8 @@ import { FlightLog, useFlightLog } from "@/src/ui/FlightLog";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
 import { decide, useFleet } from "@/src/world/useFleet";
 import { GameMenu, MenuButton, useGameMenu } from "@/src/ui/GameMenu";
+import { VoiceBar } from "@/src/ui/VoiceBar";
+import { useVoice } from "@/src/voice/useVoice";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -29,12 +31,25 @@ const HOME: [number, number] = [149.165237, -35.363262];
 export default function Home() {
   const [map, setMap] = useState<MlMap | null>(null);
   const { store, roster, connected } = useWorld();
-  const { selected, setSelected, marquee, onProject } = useSelection(map);
+  const { selected, setSelected, marquee, onProject, groups } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
   const { controllers, ownership, pending: pendingApprovals } = useFleet();
   const flightLog = useFlightLog();
-  const menu = useGameMenu();
+  // Spoken (or typed) orders, through the same send() as every gesture.
+  const voice = useVoice({
+    context: () => ({
+      units: Object.entries(idBySysid).map(([sysid, id]) => {
+        const s = store.get(Number(sysid));
+        return { id, name: nameById[id] ?? `Aircraft ${sysid}`, sysid: Number(sysid), position: s ? { lat: s.lat, lng: s.lng } : null };
+      }),
+      groups,
+      selected: [...selected],
+    }),
+    send: (command) => send(() => command),
+  });
+  // Esc drops a spoken order waiting for "confirm" before it opens the menu.
+  const menu = useGameMenu(() => voice.cancel());
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [nameById, setNameById] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
@@ -83,12 +98,15 @@ export default function Home() {
   // build runs inside the try and a refusal reaches the readout the same way a
   // server-side verdict does.
   const send = useCallback(async (build: () => Command) => {
+    let v: { verdict: string; detail?: string };
     try {
       const result = await postCommand(build());
-      setLastVerdict({ verdict: result.verdict, ...(result.detail ? { detail: result.detail } : {}) });
+      v = { verdict: result.verdict, ...(result.detail ? { detail: result.detail } : {}) };
     } catch (err) {
-      setLastVerdict({ verdict: "error", detail: err instanceof Error ? err.message : String(err) });
+      v = { verdict: "error", detail: err instanceof Error ? err.message : String(err) };
     }
+    setLastVerdict(v);
+    return v;
   }, []);
 
   // Hover previews the move; right-click commits it.
@@ -234,6 +252,7 @@ export default function Home() {
         onLand={onLand}
       />
       <FormationBar disabled={selected.size === 0} onFormUp={onFormUp} />
+      <VoiceBar voice={voice} />
       <MenuButton onOpen={() => menu.setOpen(true)} />
       {menu.open ? <GameMenu onClose={() => menu.setOpen(false)} /> : null}
     </main>

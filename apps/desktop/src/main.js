@@ -7,7 +7,7 @@
 // Runs from either layout: the packaged app (stage.mjs puts this file at desktop/main.js
 // beside web/, bridge/ and db/), or this repository (`npm run electron -w @scdrone/desktop`).
 
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,12 @@ starting.catch(fail);
 
 app.whenReady().then(async () => {
   if (!primary) return;
+  // The microphone, for spoken orders (hold V) — and nothing else, for nothing but this
+  // app's own page. Electron's default is to grant every permission request.
+  const ours = (url) => typeof url === "string" && url.startsWith(URL_);
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) =>
+    cb(permission === "media" && ours(details.requestingUrl) && (details.mediaTypes ?? ["audio"]).every((t) => t === "audio")));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permission === "media" && ours(origin));
   // Beside this file when packaged (stage.mjs puts it there), else the repo's assets/.
   const icon = [path.join(here, "icon.png"), path.join(here, "../assets/icon.png")].find((f) => existsSync(f));
   win = new BrowserWindow({

@@ -78,6 +78,16 @@ Support/scdrone` (macOS) or `%APPDATA%\scdrone` (Windows); `SCDRONE_DATA_DIR` ov
 The ports are the Docker stack's, so stop that first. On Linux, a serial port needs your
 user in the `dialout` group.
 
+#### Spoken orders
+
+Hold **V**, say the order, let go — "all units take off to twenty metres", "group two move
+north two hundred", "group one form wedge", "aircraft three orbit falcon one". Halt and
+land go out at once; anything else is read back and sent on "confirm" (or Enter), dropped
+on "cancel" (or Esc). Speech-to-text is Whisper (tiny.en) running in the app itself —
+offline, no cloud — and the words become commands through a fixed grammar, not a language
+model: instant, predictable, and the same safety checks as a mouse order. The voice bar
+also takes typed orders.
+
 #### As a desktop app
 
 ```bash
