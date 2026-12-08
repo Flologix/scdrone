@@ -16,7 +16,7 @@
 // web 3210, MQTT 1884, MQTT-WS 9002. Do not run both at once.
 
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -136,6 +136,9 @@ export async function start(opts = {}) {
     DATABASE_URL: `pglite://${path.join(dataDir, "db")}`,
     SCDRONE_SCHEMA_SQL: paths.schemaSql,
     MQTT_URL: mqttUrl,
+    // Shown in the app's menu. ../package.json is the desktop package in the repository
+    // and the app's own package.json when packaged — local.js sits one level down in both.
+    SCDRONE_APP_VERSION: appVersion(),
     // Fallbacks only: the site_config row is what the envelope is read from.
     SCDRONE_HOME_LAT: process.env.SCDRONE_HOME_LAT ?? "-35.363262",
     SCDRONE_HOME_LNG: process.env.SCDRONE_HOME_LNG ?? "149.165237",
@@ -178,6 +181,14 @@ function stopTree(p) {
   signal("SIGTERM");
   const force = setTimeout(() => signal("SIGKILL"), 3_000);
   return gone.finally(() => { clearTimeout(force); signal("SIGKILL"); });
+}
+
+function appVersion() {
+  try {
+    return JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function inUse(port, host) {

@@ -139,6 +139,9 @@ export function useSelection(map: MlMap | null) {
   // Control groups: Ctrl+N assigns the current selection, N recalls it.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // Typing a number into a field (a port, a sysid) is not recalling a group.
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       const n = Number(e.key);
       if (!Number.isInteger(n) || n < 1 || n > 9) return;
       if (e.ctrlKey || e.metaKey) {

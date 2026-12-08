@@ -20,6 +20,7 @@ import { Profile3D } from "@/src/ui/Profile3D";
 import { FlightLog, useFlightLog } from "@/src/ui/FlightLog";
 import { ApprovalPanel } from "@/src/ui/ApprovalPanel";
 import { decide, useFleet } from "@/src/world/useFleet";
+import { GameMenu, MenuButton, useGameMenu } from "@/src/ui/GameMenu";
 
 // ArduPilot SITL's default start location (CMAC, Canberra) — matches the seeded
 // geofence home, so a fresh SITL appears under the camera without configuration.
@@ -33,6 +34,7 @@ export default function Home() {
   // own name rather than shadowing it.
   const { controllers, ownership, pending: pendingApprovals } = useFleet();
   const flightLog = useFlightLog();
+  const menu = useGameMenu();
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [nameById, setNameById] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
@@ -232,6 +234,8 @@ export default function Home() {
         onLand={onLand}
       />
       <FormationBar disabled={selected.size === 0} onFormUp={onFormUp} />
+      <MenuButton onOpen={() => menu.setOpen(true)} />
+      {menu.open ? <GameMenu onClose={() => menu.setOpen(false)} /> : null}
     </main>
   );
 }

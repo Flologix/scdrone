@@ -59,7 +59,7 @@ if (existsSync(path.join(ROOT, "apps/web/public"))) copy("apps/web/public", "web
 copy("packages/bridge/package.json", "bridge/package.json");
 copy("packages/bridge/src", "bridge/src");
 copy("packages/link", "link", (src) => !/node_modules|\.test\.js$|vitest\.config/.test(src));
-for (const f of ["local.js", "main.js"]) copy(`apps/desktop/src/${f}`, `desktop/${f}`);
+for (const f of ["local.js", "main.js", "preload.cjs"]) copy(`apps/desktop/src/${f}`, `desktop/${f}`);
 copy("db/init.sql", "db/init.sql");
 // The window icon: Linux takes it from BrowserWindow, not from the packaged app.
 copy("apps/desktop/assets/icon.png", "desktop/icon.png");

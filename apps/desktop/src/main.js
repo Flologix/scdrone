@@ -7,7 +7,7 @@
 // Runs from either layout: the packaged app (stage.mjs puts this file at desktop/main.js
 // beside web/, bridge/ and db/), or this repository (`npm run electron -w @scdrone/desktop`).
 
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,7 +92,7 @@ app.whenReady().then(async () => {
   win = new BrowserWindow({
     width: 1440, height: 900, backgroundColor: "#0b0c0d", title: "scdrone",
     ...(icon ? { icon } : {}),
-    webPreferences: { contextIsolation: true, sandbox: true },
+    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(here, "preload.cjs") },
   });
   win.removeMenu();
   // Links out of the app (docs, a vendor's radio page) open in the real browser.
@@ -100,6 +100,10 @@ app.whenReady().then(async () => {
   void win.loadURL(SPLASH);
   await win.loadURL(await starting);
 }).catch(fail);
+
+// The menu's Exit (preload.cjs). The page has already asked the operator to confirm; this
+// runs the same shutdown as closing the window.
+ipcMain.handle("scdrone:quit", () => { app.quit(); });
 
 // Stop the flight stack with the window. Closing its stdin is the signal that works on
 // every platform; it stops the bridge and web server and exits.
