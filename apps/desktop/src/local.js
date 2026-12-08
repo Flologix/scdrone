@@ -183,6 +183,20 @@ function stopTree(p) {
   return gone.finally(() => { clearTimeout(force); signal("SIGKILL"); });
 }
 
+/**
+ * The compact banner (docs/art/banner-compact.*): colour on a truecolor terminal, plain on
+ * another, nothing when nobody is watching — the desktop app reads this output, it does
+ * not show it.
+ */
+function banner(env) {
+  if (env.SCDRONE_WATCH_STDIN === "1" || !process.stdout.isTTY) return "";
+  const ext = /^(truecolor|24bit)$/.test(env.COLORTERM ?? "") ? "ans" : "txt";
+  for (const dir of [".", "../../../docs/art"]) {
+    try { return readFileSync(fileURLToPath(new URL(`${dir}/banner-compact.${ext}`, import.meta.url)), "utf8") + "\n"; } catch { /* next */ }
+  }
+  return "";
+}
+
 function appVersion() {
   try {
     return JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version ?? "";
@@ -221,7 +235,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const node = env.SCDRONE_CHILD_ELECTRON === "1" ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } } : undefined;
   const app = await start({ paths, node }).catch((err) => { console.error(`[local] ${err.message}`); process.exit(1); });
   console.log(`[local] data in ${app.dataDir}`);
-  app.ready.then(() => console.log(`\n  scdrone is up: ${app.url}\n`), (err) => { console.error(`[local] ${err.message}`); process.exit(1); });
+  // main.js waits for the words "scdrone is up" on this output: keep them.
+  app.ready.then(() => console.log(`\n${banner(env)}  scdrone is up: ${app.url}\n`), (err) => { console.error(`[local] ${err.message}`); process.exit(1); });
   const quit = () => app.stop().then(() => process.exit(0));
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, quit);
   if (env.SCDRONE_WATCH_STDIN === "1") {

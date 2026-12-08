@@ -63,6 +63,7 @@ for (const f of ["local.js", "main.js", "preload.cjs"]) copy(`apps/desktop/src/$
 copy("db/init.sql", "db/init.sql");
 // The window icon: Linux takes it from BrowserWindow, not from the packaged app.
 copy("apps/desktop/assets/icon.png", "desktop/icon.png");
+for (const f of ["banner-compact.txt", "banner-compact.ans"]) copy(`docs/art/${f}`, `desktop/${f}`);
 
 const desktop = JSON.parse(readFileSync(path.join(ROOT, "apps/desktop/package.json"), "utf8"));
 const link = JSON.parse(readFileSync(path.join(ROOT, "packages/link/package.json"), "utf8"));

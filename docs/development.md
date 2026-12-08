@@ -76,7 +76,28 @@ server (built with your `.env*` files set aside, so nothing local is baked in), 
 the link service, production dependencies — then electron-builder packs it. An `afterPack`
 hook copies the web server in, because electron-builder prunes its `node_modules`.
 
-The icon's source is `apps/desktop/assets/icon.svg`.
+## Art
+
+The logo — a top-down X-frame quadcopter with an orange heading chevron, beside the
+`SCDRONE.` pixel wordmark — is drawn from geometry by `docs/art/drone.py`, and every
+version is generated from it, so they always match:
+
+| Output | Generator | Used by |
+|---|---|---|
+| `docs/art/banner.txt` / `.ans` (56×23) | `make-banner.py` | `scripts/dev-up.sh` |
+| `docs/art/banner-compact.txt` / `.ans` (62×6) | `make-banner.py` | the launcher's "scdrone is up" |
+| `apps/desktop/assets/icon.svg` → `icon.png` | `make-icon.py` | the app icon |
+| `docs/images/scdrone-banner.svg` → `.png` | `make-banner-png.py` | the README |
+
+```bash
+python3 docs/art/make-banner.py
+python3 docs/art/make-icon.py && rsvg-convert -w 1024 -h 1024 apps/desktop/assets/icon.svg -o apps/desktop/assets/icon.png
+python3 docs/art/make-banner-png.py && rsvg-convert -w 2560 docs/images/scdrone-banner.svg -o docs/images/scdrone-banner.png
+```
+
+`.ans` files are 24-bit ANSI colour, printed only on a truecolor terminal (`COLORTERM`);
+the `.txt` files are the fallback. Palette: teal `#4ff0d8`→`#1497a6`, rotor rims `#6feeda`,
+blades `#d2fff6`, orange `#ff8a3a`.
 
 ## Conventions
 

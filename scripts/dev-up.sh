@@ -2,7 +2,8 @@
 # Bring up everything scdrone needs, in order. Idempotent.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cat docs/banner.txt; echo
+# The banner (docs/art/): 24-bit colour where the terminal has it, plain text otherwise.
+case "${COLORTERM:-}" in truecolor|24bit) cat docs/art/banner.ans ;; *) cat docs/art/banner.txt ;; esac; echo
 
 echo "▶ docker services"
 docker compose up -d postgres mosquitto   # the rest of compose is the all-in-Docker setup
