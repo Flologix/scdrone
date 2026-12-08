@@ -10,3 +10,9 @@ dist/
 mav.parm
 mav.tlog
 mav.tlog.raw
+
+# desktop app staging and installers (apps/desktop/scripts/stage.mjs, electron-builder)
+apps/desktop/build/
+
+# speech-to-text runtime and model, fetched by apps/web/scripts/voice-assets.mjs
+apps/web/public/voice/

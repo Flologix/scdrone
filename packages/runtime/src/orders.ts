@@ -7,7 +7,7 @@
 // Row construction is a pure function so it is testable without a database;
 // `writeOrder` is the only part that does I/O.
 
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import type { Issuer, Order, UnitTarget, Verdict, Violation } from "@scdrone/commands";
 
 export type OrderRow = {
@@ -44,7 +44,7 @@ export function orderLogRow(order: Order, verdict: Verdict, dispatched: boolean)
   };
 }
 
-export async function writeOrder(pool: Pool, row: OrderRow): Promise<string> {
+export async function writeOrder(pool: Db, row: OrderRow): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
     `INSERT INTO orders (command, issued_by, verdict, violations, targets, dispatched, approval)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -71,7 +71,7 @@ export type PendingOrder = {
 
 /** Decide a queued order. Only an exceeds-authority order is ever pending. */
 export async function setApproval(
-  pool: Pool,
+  pool: Db,
   orderId: string,
   approval: "approved" | "refused",
 ): Promise<boolean> {
@@ -94,7 +94,7 @@ const toPending = (r: PendingDbRow): PendingOrder => ({
   violations: r.violations, issuedAt: r.issued_at.toISOString(),
 });
 
-export async function loadPendingOrders(pool: Pool, limit = 20): Promise<PendingOrder[]> {
+export async function loadPendingOrders(pool: Db, limit = 20): Promise<PendingOrder[]> {
   const { rows } = await pool.query<PendingDbRow>(
     `SELECT id, command, issued_by, violations, issued_at FROM orders
      WHERE approval = 'pending' ORDER BY issued_at DESC LIMIT $1`,
@@ -103,7 +103,7 @@ export async function loadPendingOrders(pool: Pool, limit = 20): Promise<Pending
   return rows.map(toPending);
 }
 
-export async function loadPendingOrder(pool: Pool, orderId: string): Promise<PendingOrder | null> {
+export async function loadPendingOrder(pool: Db, orderId: string): Promise<PendingOrder | null> {
   const { rows } = await pool.query<PendingDbRow>(
     `SELECT id, command, issued_by, violations, issued_at FROM orders
      WHERE id = $1 AND approval = 'pending'`,
@@ -131,7 +131,7 @@ export type LoggedOrder = {
  * NOT do that", since refusals are logged too. Reads from `orders` directly rather than
  * keeping a second history, so what the operator sees is what was actually recorded.
  */
-export async function loadRecentOrders(pool: Pool, limit = 40): Promise<LoggedOrder[]> {
+export async function loadRecentOrders(pool: Db, limit = 40): Promise<LoggedOrder[]> {
   const { rows } = await pool.query<{
     id: string; command: Order["command"]; issued_by: Issuer; verdict: Verdict["kind"];
     violations: Violation[]; dispatched: boolean; approval: string | null; issued_at: Date;

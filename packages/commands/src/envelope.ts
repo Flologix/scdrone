@@ -91,13 +91,27 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
   }
 
   // --- Hard limits: bind everyone, including the pilot. ---
-  const violations: Violation[] = targetViolations(targets, envelope, world, command.units);
+  let violations: Violation[] = targetViolations(targets, envelope, world, command.units);
+
+  // land and halt do not move the aircraft sideways, so the geofence — a limit on where
+  // aircraft go — cannot be made worse by them; refusing them outside the fence only keeps
+  // the aircraft out there longer. halt holds where everything already is, so spacing
+  // cannot be made worse either. land keeps spacing: descending onto a parked aircraft is
+  // the collision the rule exists for (the watchdog moves clear first, see landing.ts).
+  if (RECOVERY_VERBS.has(command.verb)) {
+    violations = violations.filter((v) => v.rule !== "geofence" && !(command.verb === "halt" && v.rule === "min_spacing"));
+  }
+
+  // The watchdog is the platform bringing an aircraft down — landing it, or moving it the
+  // few metres to somewhere it can land. Battery limits exist to stop flights starting on
+  // a low battery; applied to the watchdog they would refuse the recovery itself.
+  const batteryApplies = order.issuedBy.kind !== "watchdog" && !RECOVERY_VERBS.has(command.verb);
 
   // A battery below the hard floor is not a judgement call. Refused as a violation so
   // there is no approve button — an operator can waive the reserve, never the floor.
   // Recovery verbs are exempt: refusing `land` on a flat battery would be the worst rule
   // in the system.
-  if (envelope.batteryFloorPct > 0 && !RECOVERY_VERBS.has(command.verb)) {
+  if (envelope.batteryFloorPct > 0 && batteryApplies) {
     for (const unit of unitsById(world, command.units)) {
       if (unit.batteryPct < envelope.batteryFloorPct) {
         violations.push({
@@ -116,7 +130,7 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
 
   const reasons: Violation[] = [];
 
-  if (!RECOVERY_VERBS.has(command.verb)) {
+  if (batteryApplies) {
     for (const unit of unitsById(world, command.units)) {
       if (unit.batteryPct < envelope.batteryReservePct) {
         reasons.push({

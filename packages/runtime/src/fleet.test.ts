@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   distanceMeters, plan, type Command, type Envelope, type Order, type TelemetrySample, type WorldState,
 } from "@scdrone/commands";
-import type { Pool } from "pg";
+import type { Db } from "./db.js";
 import { Fleet, UnitsHeld } from "./fleet.js";
 import type { executeOrder } from "./execute.js";
 import type { dispatch } from "./dispatch.js";
@@ -21,12 +21,15 @@ function harness(positions: Record<string, { lat: number; lng: number; alt?: num
     id, name: id, sysid: i + 1, vehicleClass: "multicopter", tier: { tier: "waypoint" },
   }) as UnitRecord);
   const samples = new Map<number, TelemetrySample>();
-  const report = (id: string, p: { lat: number; lng: number; alt?: number; speed?: number; heading?: number; armed?: boolean }) => {
+  const report = (id: string, p: {
+    lat: number; lng: number; alt?: number; speed?: number; heading?: number; armed?: boolean;
+    battery?: number | null; mode?: string;
+  }) => {
     const sysid = units.find((u) => u.id === id)!.sysid;
     samples.set(sysid, {
       lat: p.lat, lng: p.lng, altRelM: p.alt ?? 20, altMslM: null, speedMps: p.speed ?? 0,
-      velocityENU: { e: 0, n: 0, u: 0 }, headingDeg: p.heading ?? 0, batteryPct: 90,
-      armed: p.armed ?? true, mode: "GUIDED", ekfOk: true, gpsFix: 3, gpsSats: 12, prearmOk: true, receivedAt: now,
+      velocityENU: { e: 0, n: 0, u: 0 }, headingDeg: p.heading ?? 0, batteryPct: p.battery === undefined ? 90 : p.battery,
+      armed: p.armed ?? true, mode: p.mode ?? "GUIDED", ekfOk: true, gpsFix: 3, gpsSats: 12, prearmOk: true, receivedAt: now,
     });
   };
   for (const [id, p] of Object.entries(positions)) report(id, p);
@@ -66,7 +69,7 @@ function harness(positions: Record<string, { lat: number; lng: number; alt?: num
   }) as unknown as typeof dispatch;
 
   const fleet = new Fleet({
-    pool: {} as Pool,
+    pool: {} as Db,
     publisher: { publishJson: async () => {}, isConnected: () => true },
     commandPrefix: "gcs/commands",
     world: async () => world(),
@@ -382,5 +385,151 @@ describe("one agent per unit", () => {
     await h.fleet.tick();
     const other: Order = { id: "y", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "agent", agentId: "mcp:other" }, issuedAt: h.now() };
     await expect(h.fleet.execute(other)).resolves.toBeDefined();
+  });
+});
+
+describe("battery watchdog", () => {
+  const around = { lat: 45.4230, lng: -75.6967 };
+  const lands = (h: ReturnType<typeof harness>) => h.executed.filter((o) => o.command.verb === "land");
+
+  test("lands an airborne unit that drains below the reserve mid-orbit, and tells the agent why", async () => {
+    const h = harness({ a: A });
+    const orbit = await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around, radius: 40 }));
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(0);
+
+    h.report("a", { ...A, battery: 19 });
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    expect(h.executed.at(-1)).toMatchObject({ command: { verb: "land", units: ["a"] }, issuedBy: { kind: "watchdog" } });
+    const u = h.fleet.status(orbit.orderId)!.units[0]!;
+    expect(u.state).toBe("superseded");
+    expect(u.detail).toMatch(/battery_watchdog: a at 19%, reserve is 20%/);
+    expect(h.fleet.tasks()).toHaveLength(0);
+    // Nobody is flying it any more — in particular not the agent.
+    expect(h.fleet.controllers()).toEqual([]);
+  });
+
+  test("does not land the same unit again while it is landing", async () => {
+    const h = harness({ a: { ...A, alt: 30 } });
+    h.report("a", { ...A, alt: 30, battery: 15 });
+    await h.fleet.tick();
+    for (let i = 0; i < 40; i++) {
+      h.advance(1_000);
+      await h.fleet.tick();
+    }
+    expect(lands(h)).toHaveLength(1);
+  });
+
+  test("retries a landing the autopilot refused, but not every tick", async () => {
+    const h = harness({ a: A });
+    h.report("a", { ...A, battery: 15 });
+    await h.fleet.tick();
+    h.fleet.onAck(h.sysid("a"), { command: "DO_SET_MODE", result: "FAILED" });
+    h.advance(1_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    h.advance(2_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(2);
+  });
+
+  test("leaves alone what is not an aircraft of ours in flight below the reserve", async () => {
+    const cases: Array<Parameters<ReturnType<typeof harness>["report"]>[1]> = [
+      { ...A, battery: 21 },                     // above the reserve
+      { ...A, battery: null },                   // battery not reported yet — not 0%
+      { ...A, battery: 10, alt: 0 },             // on the ground
+      { ...A, battery: 10, armed: false },       // disarmed
+      { ...A, battery: 10, mode: "LAND" },       // already landing
+      { ...A, battery: 10, mode: "RTL" },        // already coming home
+      { ...A, battery: 2, mode: "LOITER" },      // someone on a radio has it
+    ];
+    for (const c of cases) {
+      const h = harness({ a: A });
+      h.report("a", c);
+      await h.fleet.tick();
+      expect(lands(h), JSON.stringify(c)).toHaveLength(0);
+    }
+  });
+
+  test("ignores a battery reading from telemetry that has gone stale", async () => {
+    const h = harness({ a: A });
+    h.report("a", { ...A, battery: 10 });
+    const s = h.samples.get(h.sysid("a"))!;
+    h.advance(5_000);
+    h.samples.set(h.sysid("a"), s);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(0);
+  });
+
+  test("an operator-approved order may fly below the reserve, but never below the floor", async () => {
+    const h = harness({ a: A });
+    await h.fleet.execute(
+      { id: "p", command: { verb: "orbit", units: ["a"], around, radius: 40 }, issuedBy: { kind: "pilot" }, issuedAt: h.now() },
+      { approved: true },
+    );
+    h.report("a", { ...A, battery: 12 });
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(0);
+
+    h.report("a", { ...A, battery: 4 });
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    expect(h.executed.at(-1)!.issuedBy).toEqual({ kind: "watchdog" });
+  });
+
+  test("an unapproved pilot order is landed below the reserve like any other", async () => {
+    // check() queues a pilot's order below the reserve too; flying on needs the approval.
+    const h = harness({ a: A });
+    await h.fleet.execute({ id: "p", command: { verb: "halt", units: ["a"] }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+    h.report("a", { ...A, battery: 18, mode: "BRAKE" });
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+  });
+
+  test("over a parked aircraft it moves clear first, waits to get there, then lands", async () => {
+    const parked = { lat: 45.42151, lng: -75.6972 }; // ~1 m from A
+    const h = harness({ a: A, p: parked });
+    h.report("p", { ...parked, alt: 0, armed: false, mode: "STABILIZE" });
+    const orbit = await h.fleet.execute(h.order({ verb: "orbit", units: ["a"], around, radius: 40 }));
+    h.report("a", { ...A, battery: 15 });
+    await h.fleet.tick();
+
+    const aside = h.executed.at(-1)!;
+    expect(aside).toMatchObject({ command: { verb: "goto", units: ["a"] }, issuedBy: { kind: "watchdog" } });
+    expect(lands(h)).toHaveLength(0);
+    expect(h.fleet.status(orbit.orderId)!.units[0]!.detail).toMatch(/moving clear of p to land/);
+    const spot = (aside.command as { at: { lat: number; lng: number } }).at;
+    expect(distanceMeters(spot.lat, spot.lng, parked.lat, parked.lng)).toBeGreaterThanOrEqual(5);
+
+    // In transit, and already past the floor from the parked one: still no landing.
+    h.report("a", { lat: (A.lat + spot.lat) / 2 + 0.00004, lng: (A.lng + spot.lng) / 2, battery: 15, speed: 3 });
+    h.advance(4_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(0);
+
+    h.report("a", { ...spot, battery: 14 });
+    h.advance(1_000);
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    expect(lands(h)[0]!.command.units).toEqual(["a"]);
+  });
+
+  test("a low stack: the bottom lands in place while the one above moves clear", async () => {
+    const h = harness({ low: { ...A, alt: 10 }, high: { ...A, alt: 30 } });
+    h.report("low", { ...A, alt: 10, battery: 15 });
+    h.report("high", { ...A, alt: 30, battery: 15 });
+    await h.fleet.tick();
+    const verbs = h.executed.map((o) => `${o.command.verb}:${o.command.units.join(",")}`).sort();
+    expect(verbs).toEqual(["goto:high", "land:low"]);
+  });
+
+  test("lands every low unit in one audited order", async () => {
+    const h = harness({ a: A, b: B });
+    h.report("a", { ...A, battery: 15 });
+    h.report("b", { ...B, battery: 3 });
+    await h.fleet.tick();
+    expect(lands(h)).toHaveLength(1);
+    expect(lands(h)[0]!.command.units).toEqual(["a", "b"]);
   });
 });

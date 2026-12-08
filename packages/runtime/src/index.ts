@@ -5,7 +5,7 @@
 
 export { readConfig, type Config } from "./config.js";
 export { loadEnvelope, loadSiteEnvelope, toEnvelope, updateSite, type SitePatch } from "./site.js";
-export { getPool, closePool } from "./db.js";
+export { getPool, closePool, type Db } from "./db.js";
 // Moved to @scdrone/commands: it is pure, and the browser needs it without dragging
 // pg along. Re-exported here so server-side callers keep one import site.
 export { parseTelemetry, type TelemetrySample } from "@scdrone/commands";
@@ -33,3 +33,7 @@ export {
 } from "./orders.js";
 export { Fleet, UnitsHeld, type FleetDeps, type OrderEvent, type OrderStatus, type UnitProgress } from "./fleet.js";
 export { goalReached, TERMINAL, type UnitState } from "./progress.js";
+export {
+  addLink, deleteLink, desiredLinks, loadLinks, setLinkEnabled, LINK_TOPICS, type LinkRow,
+} from "./links.js";
+export { preflight, PREFLIGHT_STALE_MS, type Preflight, type PreflightCheck } from "./preflight.js";

@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-455 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -87,11 +87,37 @@ mavproxy.py --master=udpin:0.0.0.0:14551 --out=udp:127.0.0.1:14550
 ```
 packages/
   commands/   pure core — zero runtime dependencies, no I/O, no clock
-  runtime/    I/O layer — MQTT, Postgres, telemetry cache, dispatch
+  runtime/    I/O layer — MQTT, Postgres/PGlite, telemetry cache, dispatch
   bridge/     MAVLink ↔ MQTT, ported near-verbatim from FLAI
+  link/       MAVLink connections (serial/UDP/TCP) relayed to the bridge — replaces MAVProxy
 apps/
   web/        Next.js — API routes and the map
+  desktop/    one-command launcher: Aedes broker + link service + bridge + web on PGlite
 ```
+
+### Two ways to run, one codebase
+
+- **Docker / dev-up.sh** — Postgres, Mosquitto, MAVProxy. `db/seed-sitl.sql` seeds SITL-1..8.
+- **Desktop / `npm start -w @scdrone/desktop`** — `DATABASE_URL=pglite:///dir` (Postgres
+  in WASM, in the web process; `db.ts` keeps it on globalThis — two instances on one
+  data dir would corrupt it), Aedes in the launcher on the same ports, and
+  `packages/link` as the GCS: heartbeat, REQUEST_DATA_STREAM, one relay socket to the
+  bridge (on 14560, so 14550 is free for aircraft). Links are rows in `links`, pushed to
+  the link service as a retained MQTT message. No units are seeded; an unknown sysid
+  registers itself (`runtime.ts`, `SCDRONE_AUTO_REGISTER=0` disables).
+
+**Desktop app** (`apps/desktop/src/main.js`, `npm run dist -w @scdrone/desktop`): Electron
+spawns local.js as a child on its own binary (`ELECTRON_RUN_AS_NODE`). Keep it that way —
+with the stack in the main process, a stalled window stopped the broker accepting (23
+queued MQTT connections, web 500s), and a stopped GCS heartbeat trips FS_GCS on a real
+aircraft. The child exits when its stdin closes (the only signal that reaches it on
+Windows); `stop()` returns one shared promise (stdin raises both `end` and `close`) and
+kills each child's process group (Next's worker ignores SIGTERM). `stage.mjs` builds Next
+`standalone` with the developer's `.env*` set aside (NEXT_PUBLIC_* would be inlined), and
+`after-pack.cjs` copies the server in because electron-builder prunes its node_modules.
+
+Both flew `motion-check.mjs` 12/12 against the same SITL (closest approach 8.1 m via
+MAVProxy, 8.5 m via the link service).
 
 ### One command vocabulary
 
@@ -128,12 +154,42 @@ Fleet adds what happens after dispatch:
   through `execute()`, so it is audited. Setpoints themselves are not audit rows.
 - **Ownership** — the latest order that reaches a unit owns it, so the pilot always
   preempts. An agent naming a unit another agent is flying gets `UnitsHeld`.
+- **Battery watchdog** — `check()` sees the battery only at issue time, so each tick the
+  Fleet lands any airborne aircraft (GUIDED/BRAKE, fresh telemetry, known battery) below
+  the reserve, issued as `{ kind: "watchdog" }`. An operator-approved order is exempt
+  down to the floor; nothing is exempt below it. The superseded order's `detail` says
+  why. An aircraft with another below it (parked, or lower in a stack) is first sent
+  to the nearest clear spot (`clearLandingSpot()` in `commands/landing.ts`), then
+  landed; the watchdog's own orders are exempt from the battery limits, not the others.
+- **Recovery verbs and the envelope** — `land` and `halt` ignore the geofence (they do
+  not move the aircraft sideways); `halt` also ignores spacing. `land` keeps spacing:
+  descending onto a parked aircraft is the collision it exists for.
 
 ### MCP
 
 `apps/web/src/mcp.ts` + `app/api/mcp/route.ts`. Verb tools are generated from
 `commandTools()`, plus `get_fleet` and `get_order`; every verb takes `wait_s`. Orders are
 issued as `agent:mcp:<client name>`. `SCDRONE_MCP_TOKEN` gates it with a bearer token.
+
+Setup tools live in `apps/web/src/mcpSetup.ts`: connections, aircraft registry,
+`preflight()` (pure, `runtime/preflight.ts`). Two things agents may not do, by design:
+change `site_config` (a model must not loosen its own limits), and disconnect a link
+carrying an airborne aircraft (it trips FS_GCS). Setup acts are logged as
+`[mcp:setup] <agent>: …`, not audit rows — they are not orders. `setup-check.mjs`
+proves the flow against SITL (needs the link service, i.e. the desktop stack).
+
+### Voice
+
+`commands/voice.ts` (`parseUtterance`, pure, 41 tests incl. real Whisper transcripts)
+turns words into Commands; `apps/web/src/voice/` captures push-to-talk (V) and runs
+whisper-tiny.en in a Web Worker on onnxruntime-web. **Grammar, not a model** — the same
+lesson as `move`. Halt/land dispatch at once; everything else waits for "confirm"/Enter.
+`apps/web/scripts/voice-assets.mjs` (run by `npm run build`) copies the WASM runtime and
+downloads the model into `public/voice/` so it works offline; transformers.js would
+otherwise fetch both from CDNs. Measured on Piper-synthesised orders: tiny.en ~0.7 s per
+phrase, base.en ~1.3 s, same transcripts — and base heard "radius" as "radio", which the
+grammar now accepts. Installing transformers needs `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
+on a machine with CUDA 13 (onnxruntime-node's postinstall cannot handle it).
 
 ### What models can and cannot do
 

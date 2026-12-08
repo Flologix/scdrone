@@ -12,8 +12,8 @@
 // larger scale: two web replicas must not collide either.
 
 import {
-  Fleet, TelemetryCache, buildWorldState, connect, createPublisher, getPool, loadSiteEnvelope,
-  loadUnits, parseTelemetry, readConfig,
+  Fleet, LINK_TOPICS, TelemetryCache, buildWorldState, connect, createPublisher, desiredLinks, getPool,
+  insertUnit, loadLinks, loadSiteEnvelope, loadUnits, parseTelemetry, readConfig,
   type Config, type MqttLike, type Publisher, type UnitRecord,
 } from "@scdrone/runtime";
 import type { Envelope } from "@scdrone/commands";
@@ -38,7 +38,28 @@ type Runtime = {
    * because both need the one telemetry stream this process already holds.
    */
   fleet: Fleet;
+  /**
+   * The link service's latest reports (packages/link). Null until one arrives — always,
+   * in the Docker stack, which relays through MAVProxy and runs no link service.
+   */
+  links: {
+    status: () => { at: number; links: LinkStatus[] } | null;
+    ports: () => { at: number; ports: SerialPortInfo[] } | null;
+    /** Republish the enabled links from the database, retained, for the link service. */
+    publish: () => Promise<void>;
+  };
 };
+
+export type LinkStatus = {
+  uri: string;
+  state: "opening" | "open" | "error" | "closed";
+  error: string | null;
+  rxBytes: number;
+  txBytes: number;
+  lastRxMs: number | null;
+  systems: Array<{ sysid: number; type: number; lastHeartbeatMs: number }>;
+};
+export type SerialPortInfo = { path: string; manufacturer: string | null; product: string | null };
 
 const KEY = Symbol.for("scdrone.runtime");
 type Holder = { [KEY]?: Promise<Runtime> };
@@ -53,19 +74,35 @@ async function start(): Promise<Runtime> {
   const client: MqttLike = await connect(config.mqttUrl, clientId);
   // Position on `<prefix>/<sysid>`, discrete events (acks, autopilot text) one level down.
   client.subscribe(
-    [`${config.telemetryPrefix}/+`, `${config.telemetryPrefix}/+/ack`, `${config.telemetryPrefix}/+/status`],
+    [
+      `${config.telemetryPrefix}/+`, `${config.telemetryPrefix}/+/ack`, `${config.telemetryPrefix}/+/status`,
+      LINK_TOPICS.status, LINK_TOPICS.ports,
+    ],
     { qos: 1 },
     (err) => { if (err) console.error("[runtime] telemetry subscribe failed:", err.message); },
   );
   // Assigned below; messages can only arrive after connect() resolved, by which point it is.
   let fleet: Fleet | null = null;
+  let linkStatus: { at: number; links: LinkStatus[] } | null = null;
+  let linkPorts: { at: number; ports: SerialPortInfo[] } | null = null;
   client.on("message", ((topic: string, payload: Buffer) => {
+    if (topic === LINK_TOPICS.status || topic === LINK_TOPICS.ports) {
+      try {
+        const body = JSON.parse(payload.toString());
+        if (topic === LINK_TOPICS.status) linkStatus = body;
+        else linkPorts = body;
+      } catch { /* a malformed report is dropped; the next arrives within seconds */ }
+      return;
+    }
     const rest = topic.slice(config.telemetryPrefix.length + 1).split("/");
     const sysid = Number(rest[0]);
     if (!Number.isInteger(sysid)) return;
     if (rest.length === 1) {
       const sample = parseTelemetry(payload.toString(), Date.now());
-      if (sample) cache.put(sysid, sample);
+      if (sample) {
+        cache.put(sysid, sample);
+        void register(sysid);
+      }
       return;
     }
     let body: Record<string, unknown>;
@@ -78,6 +115,24 @@ async function start(): Promise<Runtime> {
   }) as never);
 
   const units = () => loadUnits(pool);
+
+  // An aircraft that is talking to us but not in the registry registers itself, so a
+  // desktop user plugs a radio in and sees the aircraft, rather than first having to know
+  // its sysid. Once per sysid per process: an operator who deletes a unit that is still
+  // transmitting is not overruled every second.
+  const autoRegister = process.env.SCDRONE_AUTO_REGISTER !== "0";
+  const seen = new Set<number>();
+  async function register(sysid: number) {
+    if (!autoRegister || seen.has(sysid)) return;
+    seen.add(sysid);
+    try {
+      if ((await units()).some((u) => u.sysid === sysid)) return;
+      const unit = await insertUnit(pool, { name: `Aircraft ${sysid}`, sysid, vehicleClass: "multicopter" });
+      console.log(`[runtime] registered sysid ${sysid} as "${unit.name}"`);
+    } catch (err) {
+      console.error(`[runtime] could not register sysid ${sysid}:`, err instanceof Error ? err.message : err);
+    }
+  }
   const publisher = createPublisher(client);
   const world = async () => buildWorldState(await units(), cache, Date.now());
   const envelope = () => loadSiteEnvelope(pool, config.envelope);
@@ -90,7 +145,21 @@ async function start(): Promise<Runtime> {
   f.start();
   fleet = f;
 
-  return { config, publisher, cache, units, world, envelope, fleet: f };
+  const publishLinks = async () => {
+    const body = desiredLinks(await loadLinks(pool));
+    await new Promise<void>((resolve, reject) => client.publish(
+      LINK_TOPICS.desired, JSON.stringify(body), { qos: 1, retain: true },
+      (err) => (err ? reject(err) : resolve()),
+    ));
+  };
+  // A database made before the links table existed (an old Docker volume) has nothing to
+  // publish; that is not a reason to fail the whole runtime.
+  void publishLinks().catch((err) => console.warn("[runtime] links not published:", err.message));
+
+  return {
+    config, publisher, cache, units, world, envelope, fleet: f,
+    links: { status: () => linkStatus, ports: () => linkPorts, publish: publishLinks },
+  };
 }
 
 /** Named `getRuntime`, not `runtime`: Next.js route segments reserve `runtime` as a

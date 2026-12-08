@@ -1,0 +1,25 @@
+{
+  "name": "@scdrone/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "src/local.js",
+  "scripts": {
+    "start": "node src/local.js",
+    "test": "vitest run",
+    "electron": "electron src/main.js",
+    "stage": "node scripts/stage.mjs",
+    "dist": "node scripts/stage.mjs && electron-builder --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@scdrone/link": "*",
+    "aedes": "^1.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
+    "vitest": "^2.1.8"
+  }
+}

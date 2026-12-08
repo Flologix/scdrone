@@ -60,6 +60,8 @@ export {
   type Violation,
 } from "./envelope.js";
 
+export { clearLandingSpot, landingBlockers } from "./landing.js";
+
 export { deconflict, type Claim, type Conflict } from "./deconflict.js";
 
 export {
@@ -89,3 +91,4 @@ export {
 export { formationOffsets } from "./formationOffsets.js";
 
 export { closestApproach, DEFAULT_HORIZON_S, type Approach, type Kinematic } from "./cpa.js";
+export { normalize as normalizeUtterance, parseUtterance, readNumber, voiceReply, VOICE_DEFAULTS, type VoiceContext, type VoiceResult, type VoiceUnit } from "./voice.js";

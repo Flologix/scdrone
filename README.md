@@ -23,6 +23,10 @@ Flies real aircraft today via MAVLink, verified end to end against ArduPilot SIT
 
 ---
 
+**Documentation:** [the scdrone library](docs/README.md) — getting started, connecting
+aircraft, flying, spoken orders, agents, safety, and full references for the MCP tools,
+HTTP API and configuration.
+
 ## Quick start
 
 Needs only Docker. Three simulated ArduPilot copters included. (Verified on Linux x86_64;
@@ -53,6 +57,53 @@ A real aircraft or `scripts/virtual-drone.mjs` can send MAVLink to UDP 14550 on 
 Docker host. Stop the `sitl` service first (`docker compose stop sitl`): the bridge
 replies to whichever relay spoke last, so two relays fight over it.
 
+### Without Docker: one command, real hardware
+
+Needs only Node 22+. No Postgres, no MQTT broker, no MAVProxy — the database is PGlite
+(Postgres compiled to WASM) and the broker and MAVLink relay run inside the launcher.
+This is what the desktop app runs.
+
+```bash
+npm install && npm run build -w @scdrone/web
+npm start -w @scdrone/desktop        # → http://127.0.0.1:3210
+```
+
+Open **Fleet → Connections** and pick how the aircraft is reached:
+
+| Hardware | Connection |
+|---|---|
+| Flight controller over USB, SiK / LoRa telemetry radio | the serial port (`/dev/ttyUSB0`, `COM3`) and its baud — 57600 for SiK, 115200 for USB |
+| MANET / mesh IP radio, Wi-Fi bridge sending UDP | **Network / MANET radio** — listens on UDP 14550 |
+| Wi-Fi bridge serving TCP, a SITL instance | `tcp:host:port` |
+
+Each aircraft registers itself on its first heartbeat (give each a unique
+`SYSID_THISMAV`). Data lives in `~/.local/share/scdrone` (Linux), `~/Library/Application
+Support/scdrone` (macOS) or `%APPDATA%\scdrone` (Windows); `SCDRONE_DATA_DIR` overrides.
+The ports are the Docker stack's, so stop that first. On Linux, a serial port needs your
+user in the `dialout` group.
+
+#### Spoken orders
+
+Hold **V**, say the order, let go — "all units take off to twenty metres", "group two move
+north two hundred", "group one form wedge", "aircraft three orbit falcon one". Halt and
+land go out at once; anything else is read back and sent on "confirm" (or Enter), dropped
+on "cancel" (or Esc). Speech-to-text is Whisper (tiny.en) running in the app itself —
+offline, no cloud — and the words become commands through a fixed grammar, not a language
+model: instant, predictable, and the same safety checks as a mouse order. The voice bar
+also takes typed orders.
+
+#### As a desktop app
+
+```bash
+npm run dist -w @scdrone/desktop     # → apps/desktop/build/dist/scdrone-<version>-x86_64.AppImage
+```
+
+The same stack in an Electron window. It bundles its own Node, so the installed app needs
+nothing else. The flight stack runs as a separate process from the window, so a frozen
+UI never stops the link to the aircraft, and it shuts down with the app however the app
+ends. Linux AppImage is built and tested; the macOS (`dmg`) and Windows (`nsis`) targets are
+configured but must be built on those systems, and are not yet tried.
+
 ### Development setup
 
 For working on the code: Docker for Postgres and MQTT, the bridge and `next dev` on the
@@ -82,7 +133,11 @@ claude mcp add --transport http scdrone http://127.0.0.1:3210/api/mcp
 Tools: `get_fleet` (every aircraft, the safety envelope), `get_order` (per-unit progress),
 and one per verb — `takeoff`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`,
 `halt`, `land`. Every verb takes an optional `wait_s` to reply only once the order has
-finished. Units can be named (`"SITL-1"`) rather than given by id. Set
+finished. Setup tools let an agent get aircraft ready without anyone typing a port name:
+`list_connections`, `connect` (with `wait_s`, until aircraft answer), `disconnect`
+(refused while an aircraft on that link is airborne), `add_aircraft`, `rename_aircraft`
+and `preflight` (go/no-go per aircraft, each failed check with its reason). Agents cannot
+change the safety limits — that stays an operator act. Units can be named (`"SITL-1"`) rather than given by id. Set
 `SCDRONE_MCP_TOKEN` whenever port 3210 is reachable from anywhere but localhost.
 
 ### SITL without building ArduPilot
