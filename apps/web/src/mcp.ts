@@ -19,6 +19,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { commandTools, isVerb, parseToolCall, type Order } from "@scdrone/commands";
 import { UnitsHeld, type OrderStatus } from "@scdrone/runtime";
 import { getRuntime } from "./runtime";
+import { callSetupTool, isSetupTool, setupTools } from "./mcpSetup";
 
 // Under the 60 s request timeout most MCP clients default to, so a waiting call always
 // answers before the client gives up on it. Longer waits are a second get_order.
@@ -64,6 +65,7 @@ function tools() {
       },
     },
     ...verbs,
+    ...setupTools(),
   ];
 }
 
@@ -98,7 +100,7 @@ export function createMcpServer(agentOverride: string | null): Server {
     {
       capabilities: { tools: {} },
       instructions:
-        "scdrone flies a fleet of real (or simulated) aircraft. Call get_fleet first. Every order is checked against a safety envelope and may be refused or queued for a human operator; a pilot can take any unit back at any time, which shows up as `superseded`. Prefer `move` (bearing + distance) to computing coordinates yourself. Use wait_s, or get_order, to learn whether an order actually happened instead of assuming it did.",
+        "scdrone flies a fleet of real (or simulated) aircraft. To set aircraft up: list_connections, connect (with wait_s), then preflight. You cannot change the safety envelope — ask the operator. Call get_fleet before flying. Every order is checked against a safety envelope and may be refused or queued for a human operator; a pilot can take any unit back at any time, which shows up as `superseded`. Prefer `move` (bearing + distance) to computing coordinates yourself. Use wait_s, or get_order, to learn whether an order actually happened instead of assuming it did.",
     },
   );
 
@@ -109,6 +111,11 @@ export function createMcpServer(agentOverride: string | null): Server {
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
     const args = (req.params.arguments ?? {}) as Json;
+    if (isSetupTool(name)) {
+      const r = await callSetupTool(name, args, agentId());
+      return text(r.body, r.isError === true);
+    }
+
     const rt = await getRuntime();
     const registry = await rt.units();
     const names = new Map(registry.map((u) => [u.id, u.name]));

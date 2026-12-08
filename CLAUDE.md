@@ -31,7 +31,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
 
-492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -170,6 +170,13 @@ Fleet adds what happens after dispatch:
 `apps/web/src/mcp.ts` + `app/api/mcp/route.ts`. Verb tools are generated from
 `commandTools()`, plus `get_fleet` and `get_order`; every verb takes `wait_s`. Orders are
 issued as `agent:mcp:<client name>`. `SCDRONE_MCP_TOKEN` gates it with a bearer token.
+
+Setup tools live in `apps/web/src/mcpSetup.ts`: connections, aircraft registry,
+`preflight()` (pure, `runtime/preflight.ts`). Two things agents may not do, by design:
+change `site_config` (a model must not loosen its own limits), and disconnect a link
+carrying an airborne aircraft (it trips FS_GCS). Setup acts are logged as
+`[mcp:setup] <agent>: …`, not audit rows — they are not orders. `setup-check.mjs`
+proves the flow against SITL (needs the link service, i.e. the desktop stack).
 
 ### What models can and cannot do
 

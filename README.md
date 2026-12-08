@@ -119,7 +119,11 @@ claude mcp add --transport http scdrone http://127.0.0.1:3210/api/mcp
 Tools: `get_fleet` (every aircraft, the safety envelope), `get_order` (per-unit progress),
 and one per verb — `takeoff`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`,
 `halt`, `land`. Every verb takes an optional `wait_s` to reply only once the order has
-finished. Units can be named (`"SITL-1"`) rather than given by id. Set
+finished. Setup tools let an agent get aircraft ready without anyone typing a port name:
+`list_connections`, `connect` (with `wait_s`, until aircraft answer), `disconnect`
+(refused while an aircraft on that link is airborne), `add_aircraft`, `rename_aircraft`
+and `preflight` (go/no-go per aircraft, each failed check with its reason). Agents cannot
+change the safety limits — that stays an operator act. Units can be named (`"SITL-1"`) rather than given by id. Set
 `SCDRONE_MCP_TOKEN` whenever port 3210 is reachable from anywhere but localhost.
 
 ### SITL without building ArduPilot
