@@ -61,6 +61,8 @@ copy("packages/bridge/src", "bridge/src");
 copy("packages/link", "link", (src) => !/node_modules|\.test\.js$|vitest\.config/.test(src));
 for (const f of ["local.js", "main.js"]) copy(`apps/desktop/src/${f}`, `desktop/${f}`);
 copy("db/init.sql", "db/init.sql");
+// The window icon: Linux takes it from BrowserWindow, not from the packaged app.
+copy("apps/desktop/assets/icon.png", "desktop/icon.png");
 
 const desktop = JSON.parse(readFileSync(path.join(ROOT, "apps/desktop/package.json"), "utf8"));
 const link = JSON.parse(readFileSync(path.join(ROOT, "packages/link/package.json"), "utf8"));
@@ -75,6 +77,7 @@ writeFileSync(path.join(OUT, "package.json"), JSON.stringify({
   homepage: "https://github.com/Flologix/scdrone",
   type: "module",
   main: "desktop/main.js",
+  desktopName: "scdrone.desktop",
   dependencies: {
     "@scdrone/link": "file:./link",
     aedes: desktop.dependencies.aedes,

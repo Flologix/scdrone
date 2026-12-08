@@ -87,8 +87,11 @@ starting.catch(fail);
 
 app.whenReady().then(async () => {
   if (!primary) return;
+  // Beside this file when packaged (stage.mjs puts it there), else the repo's assets/.
+  const icon = [path.join(here, "icon.png"), path.join(here, "../assets/icon.png")].find((f) => existsSync(f));
   win = new BrowserWindow({
     width: 1440, height: 900, backgroundColor: "#0b0c0d", title: "scdrone",
+    ...(icon ? { icon } : {}),
     webPreferences: { contextIsolation: true, sandbox: true },
   });
   win.removeMenu();

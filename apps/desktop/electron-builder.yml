@@ -14,9 +14,19 @@ electronDist: ../../node_modules/electron/dist
 asar: false
 # serialport ships N-API prebuilds, which Electron loads as is.
 npmRebuild: false
+# The pixel drone from docs/images/scdrone-banner.png, redrawn: assets/icon.svg is the
+# source, icon.png its 1024 px render (rsvg-convert -w 1024 -h 1024 icon.svg -o icon.png).
+icon: assets/icon.png
 linux:
   target: [AppImage]
   category: Utility
+  executableName: scdrone
+  desktop:
+    entry:
+      Name: scdrone
+      Comment: Fleet command for drones
+      # Matches the window to this entry in docks and launchers (Hyprland's class).
+      StartupWMClass: scdrone
 mac:
   target: [dmg]
   category: public.app-category.utilities
