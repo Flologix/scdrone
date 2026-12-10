@@ -8,6 +8,8 @@
 //
 // Ported from FLAI_GCS_Version/frontend/src/lib/mqtt-telemetry.ts.
 
+import type { VehicleClass } from "./formationGeometry.js";
+
 export type TelemetrySample = {
   lat: number;
   lng: number;
@@ -32,7 +34,14 @@ export type TelemetrySample = {
   prearmOk: boolean | null;
   /** Epoch ms, supplied by the caller. */
   receivedAt: number;
+  /**
+   * What kind of vehicle it says it is (from its HEARTBEAT's MAV_TYPE, via the bridge).
+   * Optional and nullable: older bridges and other sources do not report it.
+   */
+  vehicleClass?: VehicleClass | null;
 };
+
+const VEHICLE_CLASSES: readonly VehicleClass[] = ["multicopter", "rover", "fixed_wing"];
 
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -103,5 +112,6 @@ export function parseTelemetry(raw: string, receivedAt: number): TelemetrySample
     gpsSats: pick(o, "gps_sats", "gpsSats"),
     prearmOk: typeof o.prearm_ok === "boolean" ? o.prearm_ok : null,
     receivedAt,
+    vehicleClass: VEHICLE_CLASSES.includes(o.vehicle_class as VehicleClass) ? (o.vehicle_class as VehicleClass) : null,
   };
 }

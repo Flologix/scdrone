@@ -14,6 +14,7 @@ export type UnitRow = {
   tier: "waypoint" | "intent";
   intent_verbs: string[];
   sysid: number;
+  loadout?: string[] | null;
 };
 
 /** A unit as the runtime uses it: identity, addressing, and capability. */
@@ -24,6 +25,8 @@ export type UnitRecord = {
   tier: UnitTier;
   /** MAVLink system id — how the bridge addresses this vehicle. */
   sysid: number;
+  /** What it carries (roles.ts). */
+  loadout: string[];
 };
 
 const stripSlash = (s: string): string => s.replace(/\/+$/, "");
@@ -45,13 +48,13 @@ export function rowToUnitRecord(row: UnitRow): UnitRecord {
   else if (row.tier === "intent") tier = { tier: "intent", verbs: row.intent_verbs ?? [] };
   else throw new Error(`unknown_tier: ${row.tier}`);
 
-  return { id: row.id, name: row.name, vehicleClass: row.vehicle_class, tier, sysid: row.sysid };
+  return { id: row.id, name: row.name, vehicleClass: row.vehicle_class, tier, sysid: row.sysid, loadout: row.loadout ?? [] };
 }
 
 /** Load every unit. Small fleets; no pagination. */
 export async function loadUnits(pool: Db): Promise<UnitRecord[]> {
   const { rows } = await pool.query<UnitRow>(
-    `SELECT id, name, vehicle_class, tier, intent_verbs, sysid FROM units ORDER BY sysid`,
+    `SELECT id, name, vehicle_class, tier, intent_verbs, sysid, loadout FROM units ORDER BY sysid`,
   );
   return rows.map(rowToUnitRecord);
 }
@@ -94,7 +97,7 @@ export async function insertUnit(pool: Db, unit: NewUnit): Promise<UnitRecord> {
   try {
     const { rows } = await pool.query<UnitRow>(
       `INSERT INTO units (name, vehicle_class, tier, sysid) VALUES ($1, $2, $3, $4)
-       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid`,
+       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid, loadout`,
       [unit.name.trim(), unit.vehicleClass, unit.tier ?? "waypoint", unit.sysid],
     );
     return rowToUnitRecord(rows[0]!);
@@ -106,17 +109,18 @@ export async function insertUnit(pool: Db, unit: NewUnit): Promise<UnitRecord> {
 export async function updateUnit(
   pool: Db,
   id: string,
-  patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass },
+  patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass; loadout?: readonly string[] },
 ): Promise<UnitRecord | null> {
   try {
     const { rows } = await pool.query<UnitRow>(
       `UPDATE units SET
          name          = COALESCE($2, name),
          sysid         = COALESCE($3, sysid),
-         vehicle_class = COALESCE($4, vehicle_class)
+         vehicle_class = COALESCE($4, vehicle_class),
+         loadout       = COALESCE($5::text[], loadout)
        WHERE id = $1
-       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid`,
-      [id, patch.name?.trim() ?? null, patch.sysid ?? null, patch.vehicleClass ?? null],
+       RETURNING id, name, vehicle_class, tier, intent_verbs, sysid, loadout`,
+      [id, patch.name?.trim() ?? null, patch.sysid ?? null, patch.vehicleClass ?? null, patch.loadout ? [...patch.loadout] : null],
     );
     return rows[0] ? rowToUnitRecord(rows[0]) : null;
   } catch (err) {

@@ -4,6 +4,8 @@
 // constraint: the chrome stays monochrome so these states are the only colour on
 // screen and read at a glance.
 
+import type { VehicleClass } from "@scdrone/commands";
+
 /** VANTA tokens, plus a per-state ramp for units. */
 export const UNIT_COLORS = {
   /** Armed, healthy, reporting. */
@@ -32,7 +34,12 @@ export function unitColor(s: UnitState): string {
   return s.armed ? UNIT_COLORS.nominal : UNIT_COLORS.idle;
 }
 
-/** A unit marker: filled chevron pointing along its heading, or a dot when unknown. */
+/**
+ * A unit marker, pointing along its heading. The shape says what kind of vehicle it is —
+ * colour stays reserved for state: a chevron for a multicopter, a swept-wing silhouette
+ * for a fixed-wing aircraft, a box with a heading notch for a ground vehicle. With no
+ * heading: a dot, a diamond, a square.
+ */
 export function drawUnit(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -40,6 +47,7 @@ export function drawUnit(
   headingDeg: number | null,
   color: string,
   selected: boolean,
+  vehicleClass: VehicleClass = "multicopter",
 ): void {
   if (selected) {
     ctx.strokeStyle = UNIT_COLORS.signal;
@@ -52,22 +60,39 @@ export function drawUnit(
   ctx.fillStyle = color;
   if (headingDeg == null) {
     ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    if (vehicleClass === "rover") ctx.rect(x - 4.5, y - 4.5, 9, 9);
+    else if (vehicleClass === "fixed_wing") { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); }
+    else ctx.arc(x, y, 5, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
 
-  // Chevron, nose along the heading. Compass degrees: 0 = up (north) on screen.
+  // Nose along the heading. Compass degrees: 0 = up (north) on screen; +x is the nose.
   const rad = (headingDeg - 90) * (Math.PI / 180);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rad);
   ctx.beginPath();
-  ctx.moveTo(9, 0);
-  ctx.lineTo(-6, 6);
-  ctx.lineTo(-3, 0);
-  ctx.lineTo(-6, -6);
-  ctx.closePath();
+  if (vehicleClass === "fixed_wing") {
+    // Fuselage, swept wings, tailplane.
+    ctx.moveTo(11, 0);
+    ctx.lineTo(3, 1.6); ctx.lineTo(-1, 9); ctx.lineTo(-4, 9); ctx.lineTo(-2, 1.6);
+    ctx.lineTo(-7, 1.4); ctx.lineTo(-9, 4.5); ctx.lineTo(-10.5, 4.5); ctx.lineTo(-9.5, 0);
+    ctx.lineTo(-10.5, -4.5); ctx.lineTo(-9, -4.5); ctx.lineTo(-7, -1.4);
+    ctx.lineTo(-2, -1.6); ctx.lineTo(-4, -9); ctx.lineTo(-1, -9); ctx.lineTo(3, -1.6);
+    ctx.closePath();
+  } else if (vehicleClass === "rover") {
+    // A body with a notch cut into its front edge, so the heading reads.
+    ctx.moveTo(8, -5); ctx.lineTo(8, -1.5); ctx.lineTo(5, 0); ctx.lineTo(8, 1.5); ctx.lineTo(8, 5);
+    ctx.lineTo(-7, 5); ctx.lineTo(-7, -5);
+    ctx.closePath();
+  } else {
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-6, 6);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-6, -6);
+    ctx.closePath();
+  }
   ctx.fill();
   ctx.restore();
 }
@@ -137,5 +162,74 @@ export function drawOwnerHalo(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.beginPath();
   ctx.arc(x, y, 18, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * A zone: a named area tasks target. Outlined rather than filled, so the imagery under it
+ * stays readable; `hot` when the pointer's order would survey it, `draft` while drawn.
+ */
+export function drawZone(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<{ x: number; y: number }>,
+  name: string | null,
+  opts: { hot?: boolean; draft?: boolean } = {},
+): void {
+  if (pts.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = opts.hot ? UNIT_COLORS.signal : "rgba(236,234,226,0.7)";
+  ctx.fillStyle = opts.hot ? "rgba(232,163,61,0.10)" : "rgba(236,234,226,0.04)";
+  ctx.lineWidth = opts.hot ? 1.5 : 1;
+  if (opts.draft) ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(pts[0]!.x, pts[0]!.y);
+  for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+  if (!opts.draft) ctx.closePath();
+  if (!opts.draft) ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (opts.draft) {
+    ctx.fillStyle = UNIT_COLORS.signal;
+    for (const p of pts) ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+  }
+  if (name) {
+    const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+    const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    ctx.font = "500 11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(10,10,9,0.65)";
+    const w = ctx.measureText(name).width + 10;
+    ctx.fillRect(cx - w / 2, cy - 9, w, 17);
+    ctx.fillStyle = opts.hot ? UNIT_COLORS.signal : "rgba(236,234,226,0.9)";
+    ctx.fillText(name, cx, cy + 3.5);
+  }
+  ctx.restore();
+}
+
+/** One survey lane in the preview: where a unit will fly, before the order is given. */
+export function drawLane(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+/** A lane of a survey under way: solid once flown, dashed while still to fly. */
+export function drawSurveyLane(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, flown: boolean): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = flown ? 0.85 : 0.4;
+  ctx.lineWidth = flown ? 2.5 : 1;
+  if (!flown) ctx.setLineDash([3, 5]);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.globalAlpha = 1;
 }

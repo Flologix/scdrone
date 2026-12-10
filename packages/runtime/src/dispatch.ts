@@ -11,7 +11,10 @@
 // exists now because the command stays intent-shaped on the wire, which makes a future
 // tier-1 vehicle a new branch rather than a new protocol.
 
-import type { Command, UnitTarget, WorldState } from "@scdrone/commands";
+import {
+  ARDUPILOT_MODES, HALT_MODE, LAND_MODE, unsupportedReason,
+  type Command, type UnitTarget, type VehicleClass, type WorldState,
+} from "@scdrone/commands";
 import type { Publisher } from "./mqttClient.js";
 import { commandTopic, type UnitRecord } from "./registry.js";
 
@@ -22,11 +25,31 @@ export type DispatchResult = {
   failed: Array<{ unitId: string; topic: string; error: string }>;
 };
 
-/** ArduPilot flight modes used to express verbs that are mode changes, not positions. */
+/** ArduCopter flight modes used to express verbs that are mode changes, not positions. */
 export const MODE_FOR_VERB: Partial<Record<Command["verb"], string>> = {
-  land: "LAND",
-  halt: "BRAKE",
+  land: LAND_MODE.multicopter,
+  halt: HALT_MODE.multicopter,
 };
+
+/**
+ * A mode change, for this kind of vehicle. Copters send names, which the bridge resolves
+ * through its copter table (dispatch.test keeps the two in step). Rovers and planes send
+ * the number: the bridge's table is copter-only, and a copter name resolved for a plane
+ * is a different mode — GUIDED (4) is ArduPlane's ACRO, BRAKE (17) its QSTABILIZE.
+ */
+function modePayload(cls: VehicleClass, name: string): Record<string, unknown> {
+  if (cls === "multicopter") return { mode: name };
+  const n = (ARDUPILOT_MODES[cls] as Record<string, number>)[name];
+  if (n == null) throw new Error(`no ${name} mode for a ${cls}`);
+  return { custom_mode: n };
+}
+
+/** The mode a verb maps to on this vehicle, or null when the verb is not a mode change. */
+function modeFor(verb: Command["verb"], cls: VehicleClass): string | null {
+  if (verb === "halt") return HALT_MODE[cls];
+  if (verb === "land") return (LAND_MODE as Partial<Record<VehicleClass, string>>)[cls] ?? null;
+  return null;
+}
 
 /**
  * Delay between ARM and NAV_TAKEOFF. ArduPilot needs a moment to latch the armed state
@@ -131,13 +154,16 @@ function stepsFor(
     }];
   }
 
-  const mode = MODE_FOR_VERB[command.verb];
+  const mode = modeFor(command.verb, unit.vehicleClass);
   if (mode) {
     return [{
       topic: commandTopic(config.commandPrefix, unit.sysid, "mode"),
-      payload: { mode },
+      payload: modePayload(unit.vehicleClass, mode),
     }];
   }
+  // check() refuses verbs a vehicle cannot do (a rover told to land); if one arrives
+  // anyway, nothing is sent rather than the copter's version of it.
+  if (command.verb === "land" || unsupportedReason(command, unit.vehicleClass)) return [];
 
   if (command.verb === "takeoff") {
     // GUIDED, then ARM, then TAKEOFF. The bridge's takeoff handler waits for the armed
@@ -147,7 +173,7 @@ function stepsFor(
     return [
       {
         topic: commandTopic(config.commandPrefix, unit.sysid, "mode"),
-        payload: { mode: "GUIDED" },
+        payload: modePayload(unit.vehicleClass, "GUIDED"),
         delayAfterMs: AFTER_MODE_MS,
       },
       {

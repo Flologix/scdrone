@@ -12,17 +12,19 @@
 // larger scale: two web replicas must not collide either.
 
 import {
-  Fleet, LINK_TOPICS, TelemetryCache, buildWorldState, connect, createPublisher, desiredLinks, getPool,
-  insertUnit, loadLinks, loadSiteEnvelope, loadUnits, parseTelemetry, readConfig,
+  DEFAULT_STALE_MS, Fleet, LINK_TOPICS, TelemetryCache, buildWorldState, connect, createPublisher, desiredLinks, getPool,
+  insertUnit, loadLinks, loadSiteEnvelope, loadUnits, loadZones, parseTelemetry, readConfig, updateUnit, upgradeSchema,
   type Config, type MqttLike, type Publisher, type UnitRecord,
 } from "@scdrone/runtime";
-import type { Envelope } from "@scdrone/commands";
+import type { Envelope, VehicleClass, Zone } from "@scdrone/commands";
 
 type Runtime = {
   config: Config;
   publisher: Publisher;
   cache: TelemetryCache;
   units: () => Promise<UnitRecord[]>;
+  /** Named areas on the map, which tasks target (a survey flies one). */
+  zones: () => Promise<Zone[]>;
   world: () => Promise<ReturnType<typeof buildWorldState>>;
   /**
    * The safety envelope as it stands right now.
@@ -68,6 +70,9 @@ const holder = globalThis as unknown as Holder;
 async function start(): Promise<Runtime> {
   const config = readConfig();
   const pool = getPool(config.databaseUrl);
+  // A desktop install's database, or a Docker volume, can predate a column or table this
+  // code reads (schema.ts). Bring it up to date before anything queries it.
+  await upgradeSchema(pool).catch((err) => console.error("[runtime] schema upgrade failed:", err instanceof Error ? err.message : err));
   const cache = new TelemetryCache();
 
   const clientId = `scdrone-web-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
@@ -101,7 +106,7 @@ async function start(): Promise<Runtime> {
       const sample = parseTelemetry(payload.toString(), Date.now());
       if (sample) {
         cache.put(sysid, sample);
-        void register(sysid);
+        void register(sysid, sample.vehicleClass ?? null);
       }
       return;
     }
@@ -116,25 +121,40 @@ async function start(): Promise<Runtime> {
 
   const units = () => loadUnits(pool);
 
-  // An aircraft that is talking to us but not in the registry registers itself, so a
-  // desktop user plugs a radio in and sees the aircraft, rather than first having to know
-  // its sysid. Once per sysid per process: an operator who deletes a unit that is still
-  // transmitting is not overruled every second.
+  // A vehicle that is talking to us but not in the registry registers itself, so a
+  // desktop user plugs a radio in and sees it, rather than first having to know its sysid.
+  // Its class comes from its own HEARTBEAT (MAV_TYPE): a plane registered as a copter
+  // would be sent copter modes, so a class the vehicle reports overrides the registry's.
+  // Once per sysid per process — and once more when its class first becomes known, since
+  // a position can arrive before the heartbeat — so an operator who deletes a unit that is
+  // still transmitting is not overruled every second.
   const autoRegister = process.env.SCDRONE_AUTO_REGISTER !== "0";
-  const seen = new Set<number>();
-  async function register(sysid: number) {
-    if (!autoRegister || seen.has(sysid)) return;
-    seen.add(sysid);
+  const seen = new Map<number, VehicleClass | null>();
+  async function register(sysid: number, cls: VehicleClass | null) {
+    if (!autoRegister || (seen.has(sysid) && (seen.get(sysid) != null || cls == null))) return;
+    seen.set(sysid, cls);
     try {
-      if ((await units()).some((u) => u.sysid === sysid)) return;
-      const unit = await insertUnit(pool, { name: `Aircraft ${sysid}`, sysid, vehicleClass: "multicopter" });
-      console.log(`[runtime] registered sysid ${sysid} as "${unit.name}"`);
+      const existing = (await units()).find((u) => u.sysid === sysid);
+      if (existing) {
+        if (cls && existing.vehicleClass !== cls) {
+          await updateUnit(pool, existing.id, { vehicleClass: cls });
+          console.log(`[runtime] ${existing.name} reports itself as ${cls}, not ${existing.vehicleClass} — updated`);
+        }
+        return;
+      }
+      const name = `${cls === "rover" ? "Rover" : "Aircraft"} ${sysid}`;
+      const unit = await insertUnit(pool, { name, sysid, vehicleClass: cls ?? "multicopter" });
+      console.log(`[runtime] registered sysid ${sysid} as "${unit.name}" (${unit.vehicleClass})`);
     } catch (err) {
       console.error(`[runtime] could not register sysid ${sysid}:`, err instanceof Error ? err.message : err);
     }
   }
   const publisher = createPublisher(client);
-  const world = async () => buildWorldState(await units(), cache, Date.now());
+  const zones = () => loadZones(pool);
+  const world = async () => {
+    const [us, zs] = await Promise.all([units(), zones()]);
+    return buildWorldState(us, cache, Date.now(), DEFAULT_STALE_MS, zs);
+  };
   const envelope = () => loadSiteEnvelope(pool, config.envelope);
 
   const f = new Fleet({
@@ -157,7 +177,7 @@ async function start(): Promise<Runtime> {
   void publishLinks().catch((err) => console.warn("[runtime] links not published:", err.message));
 
   return {
-    config, publisher, cache, units, world, envelope, fleet: f,
+    config, publisher, cache, units, zones, world, envelope, fleet: f,
     links: { status: () => linkStatus, ports: () => linkPorts, publish: publishLinks },
   };
 }

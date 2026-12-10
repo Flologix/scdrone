@@ -24,6 +24,25 @@ The map works like a real-time strategy game: select units, then tell them where
 - **Status** (bottom left): whether the live telemetry feed is connected, how many units are
   selected, and the result of the last order.
 
+## Vehicle types
+
+scdrone flies multicopters, fixed-wing aircraft and ground vehicles (rovers, boats). Each
+reports what it is, and is drawn and commanded accordingly:
+
+| | Multicopter | Fixed-wing | Ground vehicle |
+|---|---|---|---|
+| On the map | chevron | swept-wing silhouette | box with a notch at the front |
+| Roster tag | — | PLANE | ROVER |
+| halt | stops and hovers | circles where it is (LOITER) | stops (HOLD) |
+| land | lands where it is | flies home to land (RTL) | — refused |
+| take off | climbs | takes off | — refused |
+| form up, follow, look at | yes | — refused (it cannot stop or turn in place) | yes |
+| orbit | any radius | at least 80 m | any radius |
+
+A refused order says why, e.g. *"unsupported: Rover 21 — ground vehicles do not take off"*.
+Fixed-wing and ground support is tested with emulated vehicles; flights in ArduPlane and
+ArduRover simulation are next.
+
 ## Unit colours
 
 | Colour | Means |
@@ -43,7 +62,8 @@ A coloured dot beside a unit means an agent is flying it.
 | Left-drag | select units in a box |
 | Left-click | select one unit |
 | Shift + left-click | add to the selection |
-| Right-click | move the selection there (a ghost previews it while you hover) |
+| Right-click | move the selection there (a ghost previews it while you hover) — or, inside a zone with surveyors selected, survey it |
+| Z | draw a zone — see [Roles, zones and surveys](tasks.md) |
 | Middle-drag | pan |
 | Wheel | zoom |
 | Ctrl + 1–9 | save the selection as a control group |
@@ -55,7 +75,7 @@ A mouse is needed to fly; on a touch screen the map is view-only.
 
 ## Orders
 
-All nine orders, from the mouse, the voice bar or an agent, are the same commands:
+All ten orders, from the mouse, the voice bar or an agent, are the same commands:
 
 | Order | From the map | Does |
 |---|---|---|
@@ -68,6 +88,7 @@ All nine orders, from the mouse, the voice bar or an agent, are the same command
 | **orbit** | voice / agents | circle a point, evenly spaced, facing in |
 | **follow** | voice / agents | keep station on another aircraft |
 | **look_at** | voice / agents | turn to face a point without moving |
+| **survey** | right-click in a zone | fly the zone in lanes, sharing the work — see [Roles, zones and surveys](tasks.md) |
 
 Once the selection is airborne, **Take off** becomes **Go to alt**: the altitude box then
 climbs or descends the group without moving it sideways.
@@ -102,6 +123,6 @@ lives, apart from the map on purpose:
 
 - **Connections** — see [Connecting aircraft](connecting-aircraft.md).
 - **Add an aircraft** by name and sysid (self-registration usually makes this unnecessary).
-- **Aircraft list** — rename, or remove one that is not connected.
+- **Aircraft list** — rename, set what each carries (its loadout, which decides its roles), or remove one that is not connected.
 - **Site & safety limits** — home, geofence, ceiling, spacing, battery rules. Changes apply
   to the next order; nothing restarts.

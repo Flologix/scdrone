@@ -13,9 +13,11 @@ export type RosterProps = {
   roster: readonly RosterEntry[];
   selected: ReadonlySet<number>;
   onSelect: (sysid: number, additive: boolean) => void;
+  /** sysid → roles from its loadout (roles.ts): "surveyor"… */
+  roles?: Readonly<Record<number, readonly string[]>>;
 };
 
-export function Roster({ roster, selected, onSelect }: RosterProps) {
+export function Roster({ roster, selected, onSelect, roles = {} }: RosterProps) {
   return (
     // Positioned by the left rail in page.tsx, not by itself, so the agent panel can sit
     // directly beneath it without two components racing to own the same corner.
@@ -50,8 +52,19 @@ export function Roster({ roster, selected, onSelect }: RosterProps) {
               style={{ background: unitColor({ stale: u.stale, armed: u.armed, batteryPct: u.batteryPct }) }}
             />
             <span style={{ width: 26 }}>{u.sysid}</span>
+            {/* What kind of vehicle when it is not the multicopter everyone assumes, else
+                its role from what it carries (SVY can survey). One column: the row is full. */}
+            {u.vehicleClass === "fixed_wing" || u.vehicleClass === "rover" ? (
+              <span style={{ width: 34, color: "var(--dim)", fontSize: 9.5, letterSpacing: ".06em" }} title={(roles[u.sysid] ?? []).join(", ")}>
+                {u.vehicleClass === "fixed_wing" ? "PLANE" : "ROVER"}
+              </span>
+            ) : (
+              <span style={{ width: 34, color: "var(--signal)", fontSize: 9.5, letterSpacing: ".06em" }} title={(roles[u.sysid] ?? []).join(", ")}>
+                {(roles[u.sysid] ?? []).includes("surveyor") ? "SVY" : ""}
+              </span>
+            )}
             <span style={{ width: 52, color: "var(--muted)" }}>
-              {u.altRelM == null ? "—" : `${u.altRelM.toFixed(0)} m`}
+              {u.altRelM == null ? "—" : `${Math.round(u.altRelM)} m`}
             </span>
             <span style={{ width: 40, color: "var(--muted)" }}>
               {u.batteryPct == null ? "—" : `${u.batteryPct}%`}

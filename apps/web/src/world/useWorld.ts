@@ -7,6 +7,7 @@
 // updates at 2 Hz, not 60 — a list of unit names does not need to keep pace with the
 // canvas.
 
+import type { VehicleClass } from "@scdrone/commands";
 import { useEffect, useRef, useState } from "react";
 import { startTelemetryFeed } from "./telemetryFeed";
 import { WorldStore } from "./worldStore";
@@ -18,6 +19,8 @@ export type RosterEntry = {
   armed: boolean;
   mode: string | null;
   stale: boolean;
+  /** As the vehicle reports itself; null until its heartbeat has been seen. */
+  vehicleClass: VehicleClass | null;
 };
 
 const ROSTER_HZ = 2;
@@ -48,6 +51,7 @@ export function useWorld() {
             batteryPct: s.batteryPct,
             armed: s.armed,
             mode: s.mode,
+            vehicleClass: s.vehicleClass ?? null,
             stale: store.isStale(sysid, now),
           };
         }),

@@ -1,0 +1,184 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scdrone demo</title>
+<!--
+  The scdrone demo. Real footage of the app (recorded by director.mjs: five ArduPilot SITL
+  copters, an MCP agent, mouse and keyboard on the map), cut and captioned here.
+
+  render(t) is pure: it picks the screencast frame for t through SEGMENTS (trailer seconds
+  → footage milliseconds), moves the camera, and sets captions. It returns the frame's
+  decode() promise, so the renderer never captures a frame before its image is ready.
+
+  Preview: open in a browser (add ?w=1080&h=1920 for portrait). Render: render.mjs.
+-->
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+:root{--ink-0:#0A0A0B;--ink-1:#131417;--ink-2:#1B1D21;--line:#26292B;--line-strong:#3A3E43;
+  --paper:#E8E6E1;--muted:#8A8F94;--dim:#5C6066;--signal:#E8A33D;--ok:#4E9B6E}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ink-0);overflow:hidden}
+#stage{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#16181c 0%,var(--ink-0) 65%);color:var(--paper);
+  font-family:'IBM Plex Sans',system-ui,sans-serif}
+.abs{position:absolute}
+.cap{left:0;width:100%;text-align:center;font-family:Archivo,sans-serif;font-weight:600;letter-spacing:-.015em;z-index:20}
+.cap b{color:var(--signal);font-weight:600}
+#film{overflow:hidden;border:1px solid var(--line-strong);background:#000;box-shadow:0 30px 90px rgba(0,0,0,.55);z-index:5}
+#film img{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+.term{background:rgba(10,10,11,.94);border:1px solid var(--line-strong);font-family:'IBM Plex Mono',monospace;color:var(--paper);z-index:15;
+  box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.term .hd{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);padding:12px 16px;border-bottom:1px solid var(--line)}
+.term .ln{font-size:17px;line-height:1.5;padding:0 16px;white-space:pre}
+.term .ln .k{color:var(--signal)} .term .ln .r{color:var(--ok)} .term .ln .m{color:var(--muted)}
+.badge{font-family:'IBM Plex Mono',monospace;font-weight:500;color:var(--ink-0);background:var(--signal);z-index:16}
+.tag{font-family:'IBM Plex Mono',monospace;color:var(--dim);z-index:30}
+</style></head>
+<body><div id="stage"></div>
+<script src="footage/data.js"></script>
+<script>
+/* ---------- frame + helpers ---------- */
+const P=new URLSearchParams(location.search);
+const W=+P.get('w')||1920,H=+P.get('h')||1080,V=H>W;
+const stage=document.getElementById('stage');stage.style.width=W+'px';stage.style.height=H+'px';
+const U=V?W/1080:H/1080;
+const el=h=>{const d=document.createElement('div');d.innerHTML=h.trim();return d.firstChild};
+const add=(h,p=stage)=>{const e=el(h);p.appendChild(e);return e};
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const seg=(t,a,b)=>clamp((t-a)/(b-a));
+const ease=x=>{x=clamp(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};
+const out=x=>{x=clamp(x);return 1-Math.pow(1-x,3)};
+const fadeIO=(t,a,b,f=.4)=>Math.min(seg(t,a,a+f),1-seg(t,b-f,b));
+const show=(e,o,tf)=>{e.style.opacity=o;e.style.visibility=o>.001?'visible':'hidden';if(tf!==undefined)e.style.transform=tf};
+
+const {FRAMES,MARKS,MCP}=window.FOOTAGE;
+const M=MARKS;
+
+/* ---------- the cut: [trailer start s, end s, footage start ms, end ms] ---------- */
+const SEG=[
+  [3.2, 10.0, M.agent_connected-800, M.airborne+600],
+  [10.0,15.6, M.draw_start-400, M.zone_saved+1400],
+  [15.6,21.2, M.select_start-300, M.survey_sent+700],
+  [21.2,27.2, M.survey_sent+700, M.takeback_selected-600],
+  [27.2,30.6, M.takeback_selected-600, M.takeback_sent+1600],
+  [30.6,34.4, M.takeback_sent+1600, M.survey_done-700],
+  [34.4,38.4, M.survey_done-700, M.survey_done-700],
+];
+window.DUR=42.4;
+function footMs(t){
+  for(const [a,b,f0,f1] of SEG) if(t>=a&&t<b) return f0+(f1-f0)*(t-a)/(b-a);
+  return t<SEG[0][0]?SEG[0][2]:SEG[SEG.length-1][3];
+}
+function speedAt(t){for(const [a,b,f0,f1] of SEG) if(t>=a&&t<b) return (f1-f0)/1000/(b-a);return 0}
+function frameFor(ms){let lo=0,hi=FRAMES.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(FRAMES[mid]<=ms)lo=mid;else hi=mid-1}return FRAMES[lo]}
+
+/* ---------- the screen ---------- */
+const FILM=V?{x:40,y:H*.2,w:W-80,h:1000}:{x:(W-1520)/2,y:150,w:1520,h:855};
+const film=add(`<div id="film" class="abs" style="left:${FILM.x}px;top:${FILM.y}px;width:${FILM.w}px;height:${FILM.h}px"><img></div>`);
+const img=film.querySelector('img');
+/* Camera: [trailer s, centre x, centre y (footage px), scale]. Landscape starts on the whole
+   window; portrait works in crops, because the whole window is unreadable at phone width. */
+const FIT=FILM.w/1920;
+const CAM=V?[
+  /* portrait: never below .93, or the 1080-tall recording stops filling the frame */
+  [3.2,250,300,1.25],[6.6,250,300,1.25],[8.6,1165,600,.95],
+  [10.0,1186,760,.95],[13.9,1186,760,.95],[14.6,150,330,1.25],[15.6,1186,700,.95],
+  [21.2,1186,781,.95],[27.2,1186,781,.95],[27.8,300,300,1.15],[29.6,1300,620,.95],[30.8,1186,781,.95],
+  [38.4,1186,781,.95],
+]:[
+  /* zone: x 631–1742, y 643–919 in the recording; drones hover on y≈540 */
+  [3.2,0,330,1.55],[6.4,0,330,1.55],[8.4,1165,560,1.25],
+  [10.0,1186,760,1.25],[13.9,1186,760,1.25],[14.5,0,300,1.55],[15.6,1186,715,1.25],
+  [21.2,1186,781,1.3],[27.2,1186,781,1.3],[27.8,960,540,FIT],[30.4,1186,781,1.3],
+  [38.4,1186,781,1.3],
+];
+function cam(t){
+  let i=0;while(i<CAM.length-1&&CAM[i+1][0]<=t)i++;
+  const a=CAM[i],b=CAM[Math.min(i+1,CAM.length-1)];
+  const k=b[0]>a[0]?ease(seg(t,a[0],b[0])):0;
+  const cx=a[1]+(b[1]-a[1])*k,cy=a[2]+(b[2]-a[2])*k,s=a[3]+(b[3]-a[3])*k;
+  // Never show past the edge of the recording.
+  const hw=FILM.w/2/s,hh=FILM.h/2/s;
+  const x=clamp(cx,Math.min(hw,960),Math.max(1920-hw,960)),y=clamp(cy,Math.min(hh,540),Math.max(1080-hh,540));
+  return {x,y,s};
+}
+
+/* ---------- captions ---------- */
+const CAPS=[
+  [3.2,10.0,V?'An agent sets them up<br><b>over MCP</b>':'An agent sets them up <b>over MCP</b>'],
+  [10.0,15.6,'Draw a zone. <b>Name it.</b>'],
+  [15.6,21.2,V?'Select surveyors.<br><b>Hover: the lanes appear.</b>':'Select surveyors. <b>Hover: the lanes appear.</b>'],
+  [21.2,27.2,V?'Right-click.<br><b>They split the lanes.</b>':'Right-click. <b>They split the lanes.</b>'],
+  [27.2,34.4,V?'Take one back —<br><b>the others fly its lanes.</b>':'Take one back — <b>the others fly its lanes.</b>'],
+  [34.4,38.4,'<b>Every lane flown.</b>'],
+];
+const capEls=CAPS.map(([,,h])=>add(`<div class="abs cap" style="font-size:${(V?60:50)*U}px;line-height:1.15;top:${V?H*.085:42*U}px">${h}</div>`));
+const hook=add(`<div class="abs cap" style="font-size:${(V?84:80)*U}px;line-height:1.12;top:${H*(V?.38:.37)}px">Five drones.<br><b>One field to map.</b></div>`);
+
+/* ---------- the agent's real MCP calls ---------- */
+const fmt=(c)=>{
+  const a=c.call.arguments,r=c.reply;
+  if(c.call.name==='set_loadout') return `<span class="k">set_loadout</span> ${a.unit} [${a.loadout}]  <span class="r">→ ${r.roles.join(', ')}</span>`;
+  if(c.call.name==='takeoff') return `<span class="k">takeoff</span> ${a.units.length} units, ${a.alt} m  <span class="r">→ ${r.verdict}</span>`;
+  if(c.call.name==='get_order'&&r.verb==='takeoff') return `<span class="k">get_order</span>  <span class="r">→ ${[...new Set(r.units.map(u=>u.state))].join(', ')}</span>`;
+  if(c.call.name==='get_fleet') return `<span class="k">get_fleet</span>  <span class="r">→ ${r.units.length} aircraft</span>`;
+  return null;
+};
+const setup=MCP.filter(c=>c.call.name!=='get_order'||c.reply.verb==='takeoff').map(c=>({at:c.at,html:fmt(c)})).filter(x=>x.html);
+const TW=V?W-80:640;
+const term=add(`<div class="abs term" style="width:${TW}px;${V?`left:40px;top:${FILM.y+FILM.h+40}px`:`right:${(W-1520)/2+24}px;top:${FILM.y+FILM.h-60-(setup.length*25.5+44)}px`}">
+  <div class="hd">mcp · claude-code</div>${setup.map(x=>`<div class="ln">${x.html}</div>`).join('')}<div style="height:10px"></div></div>`);
+if(V) term.style.transform='scale(.86)',term.style.transformOrigin='0 0';
+const termLines=[...term.querySelectorAll('.ln')];
+
+const done=MCP.filter(c=>c.call.name==='get_order'&&c.reply.verb==='survey').pop();
+const doneDetail=done?(done.reply.units.find(u=>u.state==='arrived')?.detail??''):'';
+const doneProg=done?.reply.progress??'';
+const result=add(`<div class="abs term" style="width:${V?W-80:760}px;${V?`left:40px;top:${FILM.y+FILM.h+40}px`:`right:${(W-1520)/2+24}px;top:${FILM.y+FILM.h-200}px`}">
+  <div class="hd">mcp · claude-code</div>
+  <div class="ln"><span class="k">get_order</span> <span class="m">(the survey)</span></div>
+  <div class="ln"><span class="r">→ done: true · ${doneProg}</span></div>
+  <div class="ln"><span class="r">→ ${doneDetail}</span></div><div style="height:10px"></div></div>`);
+if(V) result.style.transform='scale(.86)',result.style.transformOrigin='0 0';
+
+const badge=add(`<div class="abs badge" style="font-size:${22*U}px;padding:${4*U}px ${10*U}px;left:${FILM.x+18}px;top:${FILM.y+18}px">8×</div>`);
+
+/* ---------- end card ---------- */
+const endc=add(`<div class="abs" style="inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:25">
+  <div style="font-family:Archivo;font-weight:700;font-size:${120*U}px;letter-spacing:-.035em">scdrone</div>
+  <div style="font-size:${36*U}px;color:var(--muted);margin-top:${10*U}px">Fleet command for drones and robots.</div>
+  <div style="font-family:'IBM Plex Mono';font-size:${(V?22:24)*U}px;color:var(--signal);margin-top:${40*U}px;letter-spacing:.06em">${V?'RTS MAP · MCP FOR AGENTS<br>ARDUPILOT':'RTS MAP · MCP FOR AGENTS · ARDUPILOT'}</div>
+</div>`);
+const tag=add(`<div class="abs tag" style="right:${24*U}px;bottom:${18*U}px;font-size:${(V?17:15)*U}px">Real app footage · simulated aircraft (ArduPilot SITL)</div>`);
+
+/* ---------- render ---------- */
+let curSrc='';
+window.render=function(t){
+  const inFilm=t>=3.0&&t<38.6;
+  show(film,fadeIO(t,3.0,38.6,.5));
+  const ms=footMs(t),f=frameFor(ms);
+  const c=cam(t);
+  img.style.transform=`translate(${FILM.w/2-c.x*c.s}px,${FILM.h/2-c.y*c.s}px) scale(${c.s})`;
+
+  CAPS.forEach(([a,b],i)=>show(capEls[i],fadeIO(t,a+.05,b,.35),`translateY(${(1-out(seg(t,a,a+.5)))*14*U}px)`));
+  show(hook,fadeIO(t,.15,3.3,.5),`translateY(${(1-out(seg(t,.15,.9)))*22*U}px)`);
+
+  // The agent's calls appear as they happened in the footage.
+  show(term,fadeIO(t,3.6,10.0,.4));
+  termLines.forEach((e,i)=>{e.style.opacity=ms>=setup[i].at?1:0});
+  show(result,fadeIO(t,35.0,38.4,.4),`translateY(${(1-out(seg(t,35,35.6)))*16*U}px)`);
+
+  const sp=speedAt(t);
+  badge.textContent=`${Math.round(sp)}×`;
+  show(badge,inFilm&&sp>=2.5?1:0);
+
+  show(endc,seg(t,38.6,39.3),`scale(${.96+.04*out(seg(t,38.6,39.5))})`);
+  show(tag,fadeIO(t,3.0,38.6));
+
+  const src=`footage/frames/${String(f).padStart(7,'0')}.jpg`;
+  if(src===curSrc) return;
+  curSrc=src;img.src=src;
+  return img.decode().catch(()=>{});
+};
+
+if(!P.get('render')){const t0=performance.now();const loop=()=>{render(((performance.now()-t0)/1000)%DUR);requestAnimationFrame(loop)};loop()}
+else render(0);
+</script>
+</body></html>

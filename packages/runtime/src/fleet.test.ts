@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  distanceMeters, plan, type Command, type Envelope, type Order, type TelemetrySample, type WorldState,
+  distanceMeters, movePoint, plan, type Command, type Envelope, type Order, type TelemetrySample, type WorldState, type Zone,
 } from "@scdrone/commands";
 import type { Db } from "./db.js";
 import { Fleet, UnitsHeld } from "./fleet.js";
@@ -15,10 +15,14 @@ const ENV: Envelope = {
 };
 
 /** A small world the test mutates: positions are what the fake telemetry reports. */
-function harness(positions: Record<string, { lat: number; lng: number; alt?: number }>) {
+function harness(
+  positions: Record<string, { lat: number; lng: number; alt?: number }>,
+  classes: Record<string, "multicopter" | "rover" | "fixed_wing"> = {},
+  zones: Zone[] = [],
+) {
   let now = 1_000_000;
   const units: UnitRecord[] = Object.keys(positions).map((id, i) => ({
-    id, name: id, sysid: i + 1, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+    id, name: id, sysid: i + 1, vehicleClass: classes[id] ?? "multicopter", tier: { tier: "waypoint" },
   }) as UnitRecord);
   const samples = new Map<number, TelemetrySample>();
   const report = (id: string, p: {
@@ -36,13 +40,15 @@ function harness(positions: Record<string, { lat: number; lng: number; alt?: num
 
   const world = (): WorldState => ({
     nowMs: now,
+    zones,
     units: units.map((u) => {
       // A unit with no sample is in the world but unplaced, as buildWorldState does it.
       const s = samples.get(u.sysid);
       return {
-        id: u.id, name: u.name, vehicleClass: "multicopter", tier: { tier: "waypoint" },
+        id: u.id, name: u.name, vehicleClass: u.vehicleClass, tier: { tier: "waypoint" },
         position: s ? { lat: s.lat, lng: s.lng } : null, altRelM: s?.altRelM ?? 0,
         velocity: { e: 0, n: 0, u: 0 }, batteryPct: 90, armed: s?.armed ?? false, lastTelemetryAt: s?.receivedAt ?? 0,
+        loadout: ["camera"],
       };
     }),
   });
@@ -524,6 +530,34 @@ describe("battery watchdog", () => {
     expect(verbs).toEqual(["goto:high", "land:low"]);
   });
 
+  test("a low plane is sent home to land, not moved aside; it is flying in LOITER too", async () => {
+    const parked = { lat: 45.42151, lng: -75.6972 };
+    const h = harness({ p: A, c: parked }, { p: "fixed_wing" });
+    h.report("c", { ...parked, alt: 0, armed: false, mode: "STABILIZE" });
+    h.report("p", { ...A, battery: 15, mode: "LOITER" });
+    await h.fleet.tick();
+    expect(h.executed.map((o) => `${o.command.verb}:${o.command.units.join(",")}`)).toEqual(["land:p"]);
+  });
+
+  test("a low rover is stopped, on the ground, and not stopped again once holding", async () => {
+    const h = harness({ r: { ...A, alt: 0 } }, { r: "rover" });
+    h.report("r", { ...A, alt: 0, battery: 15, mode: "GUIDED" });
+    await h.fleet.tick();
+    expect(h.executed.map((o) => o.command.verb)).toEqual(["halt"]);
+    expect(h.executed[0]!.issuedBy).toEqual({ kind: "watchdog" });
+    h.report("r", { ...A, alt: 0, battery: 14, mode: "HOLD" });
+    h.advance(10_000);
+    await h.fleet.tick();
+    expect(h.executed).toHaveLength(1);
+  });
+
+  test("a disarmed rover is left alone, whatever its battery", async () => {
+    const h = harness({ r: { ...A, alt: 0 } }, { r: "rover" });
+    h.report("r", { ...A, alt: 0, battery: 3, mode: "GUIDED", armed: false });
+    await h.fleet.tick();
+    expect(h.executed).toHaveLength(0);
+  });
+
   test("lands every low unit in one audited order", async () => {
     const h = harness({ a: A, b: B });
     h.report("a", { ...A, battery: 15 });
@@ -531,5 +565,149 @@ describe("battery watchdog", () => {
     await h.fleet.tick();
     expect(lands(h)).toHaveLength(1);
     expect(lands(h)[0]!.command.units).toEqual(["a", "b"]);
+  });
+});
+
+describe("survey", () => {
+  const off = (north: number, east: number) => {
+    const [la, lo] = movePoint(HOME.lat, HOME.lng, 0, north);
+    const [lat, lng] = movePoint(la, lo, 90, east);
+    return { lat, lng };
+  };
+  /** 120 m × 60 m, just north of home. */
+  const FIELD: Zone = { id: "z", name: "Field", polygon: [off(20, -60), off(20, 60), off(80, 60), off(80, -60)] };
+
+  /** Each tick, every surveying unit reports itself where it was last sent. */
+  async function run(h: ReturnType<typeof harness>, orderId: string, first: { unitId: string; at: { lat: number; lng: number } | null }[], onTick?: (i: number, goal: Map<string, { lat: number; lng: number }>) => Promise<void>) {
+    const goal = new Map(first.map((t) => [t.unitId, t.at!]));
+    let seen = 0;
+    for (let i = 0; i < 400; i++) {
+      const onJob = new Set(h.fleet.tasks().flatMap((t) => t.units));
+      for (const [id, at] of goal) if (onJob.has(id) || i === 0) h.report(id, { ...at, alt: 30 });
+      h.advance(1_000);
+      await h.fleet.tick();
+      for (const e of h.sent.slice(seen)) if (e.verb === "survey") for (const t of e.targets) if (t.at) goal.set(t.unitId, t.at);
+      seen = h.sent.length;
+      await onTick?.(i, goal);
+      if (h.fleet.status(orderId)!.done) break;
+    }
+    return h.fleet.status(orderId)!;
+  }
+
+  test("units work the lanes until every one is flown, then arrive", async () => {
+    const h = harness({ a: off(10, -50), b: off(10, 50) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a", "b"], zone: "Field", alt: 30 }));
+    expect(r.status.progress).toMatchObject({ done: 0, of: "lanes" });
+    expect(r.status.progress!.skipped).toBeUndefined();
+    expect(r.status.done).toBe(false);
+    const total = r.status.progress!.total;
+
+    let sawActive = false;
+    const end = await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async () => {
+      const s = h.fleet.status(r.orderId)!;
+      if (s.units.every((u) => u.state === "active")) sawActive = true;
+      // Still under way, it is not done — an agent waiting on it keeps waiting.
+      if (s.progress!.done < total) expect(s.done).toBe(false);
+    });
+    expect(sawActive).toBe(true);
+    expect(end.progress).toEqual({ done: total, total, of: "lanes" });
+    expect(end.units.map((u) => u.state)).toEqual(["arrived", "arrived"]);
+    expect(end.units[0]!.detail).toMatch(/survey complete/);
+    expect(h.fleet.tasks()).toEqual([]);
+  });
+
+  test("a unit taken back mid-survey leaves its lanes to the other, and they are flown", async () => {
+    const h = harness({ a: off(10, -50), b: off(90, 50) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a", "b"], zone: "Field", alt: 30 }));
+    const total = r.status.progress!.total;
+    let leftWith = 0;
+    const end = await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async (i) => {
+      if (i !== 1) return;
+      leftWith = Number(/(\d+) lane/.exec(h.fleet.status(r.orderId)!.units.find((u) => u.unitId === "b")!.detail ?? "")?.[1] ?? 0);
+      // The pilot takes it back and flies it off somewhere else.
+      await h.fleet.execute({ id: "p", command: { verb: "goto", units: ["b"], at: off(150, 150) }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+      h.report("b", { ...off(150, 150), alt: 30 });
+    });
+    expect(leftWith, "b had lanes left when it was taken back").toBeGreaterThan(0);
+    expect(end.progress).toEqual({ done: total, total, of: "lanes" });
+    expect(end.units.find((u) => u.unitId === "b")!.state).toBe("superseded");
+    expect(end.units.find((u) => u.unitId === "a")!.state).toBe("arrived");
+  });
+
+  test("a lane blocked by a unit that left and is holding on it: wait, say why, go on once clear", async () => {
+    const h = harness({ a: off(10, -50), b: off(90, 50) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a", "b"], zone: "Field", alt: 30 }));
+    const total = r.status.progress!.total;
+    let waited = false;
+    const end = await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async (i, goal) => {
+      // b is halted on its lane — the one a now inherits — at the end it was flying to.
+      if (i === 1) {
+        await h.fleet.execute({ id: "p", command: { verb: "halt", units: ["b"] }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+        h.report("b", { ...goal.get("b")!, alt: 30 });
+      }
+      const a = h.fleet.status(r.orderId)!.units.find((u) => u.unitId === "a")!;
+      if (/waiting — min_spacing: a would be 0.0 m from b/.test(a.detail ?? "")) {
+        waited = true;
+        expect(a.state).toBe("active");
+        h.report("b", { ...off(150, 150), alt: 30 });
+      }
+    });
+    expect(waited).toBe(true);
+    expect(end.progress).toEqual({ done: total, total, of: "lanes" });
+    expect(end.units.find((u) => u.unitId === "a")!.state).toBe("arrived");
+  });
+
+  test("a lane that stays blocked is skipped after a while, and the survey still finishes, saying so", async () => {
+    const h = harness({ a: off(10, -50), b: off(90, 50) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a", "b"], zone: "Field", alt: 30 }));
+    const total = r.status.progress!.total;
+    const end = await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async (i, goal) => {
+      if (i === 1) {
+        await h.fleet.execute({ id: "p", command: { verb: "halt", units: ["b"] }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+        h.report("b", { ...goal.get("b")!, alt: 30 });
+      }
+    });
+    expect(end.done).toBe(true);
+    expect(end.progress).toEqual({ done: total - 1, total, of: "lanes", skipped: 1 });
+    const a = end.units.find((u) => u.unitId === "a")!;
+    expect(a.state).toBe("arrived");
+    expect(a.detail).toMatch(/1 skipped — a skipped a lane: min_spacing: a would be 0.0 m from b/);
+  });
+
+  test("a unit parked mid-lane, both ends clear: the one flying that lane holds short, then skips it", async () => {
+    const h = harness({ a: off(10, -50), b: off(90, 50) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a", "b"], zone: "Field", alt: 30 }));
+    let held = false;
+    let nearest = Infinity;
+    const end = await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async (i, goal) => {
+      if (i === 1) {
+        // b is taken back and parked 40 m along its lane from the end it was flying to.
+        await h.fleet.execute({ id: "p", command: { verb: "halt", units: ["b"] }, issuedBy: { kind: "pilot" }, issuedAt: h.now() });
+        const g = goal.get("b")!;
+        const [lat, lng] = movePoint(g.lat, g.lng, g.lng > HOME.lng ? 270 : 90, 40);
+        h.report("b", { lat, lng, alt: 30 });
+      }
+      const a = h.fleet.status(r.orderId)!.units.find((u) => u.unitId === "a")!;
+      if (/waiting — path: a would pass/.test(a.detail ?? "")) held = true;
+      if (i > 1) {
+        const pa = h.samples.get(h.sysid("a"))!;
+        const pb = h.samples.get(h.sysid("b"))!;
+        nearest = Math.min(nearest, distanceMeters(pa.lat, pa.lng, pb.lat, pb.lng));
+      }
+    });
+    expect(held).toBe(true);
+    expect(nearest, "a flew through b").toBeGreaterThanOrEqual(5);
+    expect(end.done).toBe(true);
+    expect(end.progress!.skipped).toBe(1);
+    expect(end.units.find((u) => u.unitId === "a")!.detail).toMatch(/skipped a lane: path: a would pass/);
+  });
+
+  test("the agent flying a survey holds its units until it is finished", async () => {
+    const h = harness({ a: off(10, 0) }, {}, [FIELD]);
+    const r = await h.fleet.execute(h.order({ verb: "survey", units: ["a"], zone: "Field" }));
+    await run(h, r.orderId, r.verdict.kind === "pass" ? r.verdict.targets : [], async (i) => {
+      if (i === 3) expect(h.fleet.controllers().map((c) => c.verb)).toEqual(["survey"]);
+    });
+    expect(h.fleet.controllers()).toEqual([]);
   });
 });

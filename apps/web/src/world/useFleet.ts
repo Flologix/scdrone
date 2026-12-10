@@ -15,6 +15,20 @@ export type Controller = {
   units: Array<{ unitId: string; state: string }>;
 };
 
+/** A survey under way: its lanes, which are flown, and how far along it is. */
+export type RunningSurvey = {
+  orderId: string;
+  zoneId: string;
+  units: string[];
+  lanes: Array<{ a: { lat: number; lng: number }; b: { lat: number; lng: number } }>;
+  done: boolean[];
+  skipped: number[];
+  progress: { done: number; total: number; skipped?: number };
+};
+
+/** An MCP agent that is connected, whether or not it is flying anything. */
+export type ConnectedAgent = { agentId: string; connectedAt: number; lastSeenAt: number };
+
 export type PendingApproval = {
   id: string;
   command: { verb: string; units: string[] };
@@ -27,6 +41,8 @@ const POLL_MS = 1_000;
 
 export function useFleet() {
   const [controllers, setControllers] = useState<Controller[]>([]);
+  const [agents, setAgents] = useState<ConnectedAgent[]>([]);
+  const [surveys, setSurveys] = useState<RunningSurvey[]>([]);
   const [ownership, setOwnership] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingApproval[]>([]);
 
@@ -40,6 +56,8 @@ export function useFleet() {
         ]);
         if (!live) return;
         setControllers(f.controllers ?? []);
+        setAgents(f.agents ?? []);
+        setSurveys(f.surveys ?? []);
         setOwnership(f.ownership ?? {});
         setPending(p.pending ?? []);
       } catch {
@@ -52,7 +70,7 @@ export function useFleet() {
     return () => { live = false; clearInterval(t); };
   }, []);
 
-  return { controllers, ownership, pending };
+  return { controllers, agents, surveys, ownership, pending };
 }
 
 export async function decide(orderId: string, decision: "approve" | "refuse"): Promise<void> {

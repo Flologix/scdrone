@@ -15,7 +15,20 @@ CREATE TABLE units (
   -- two rows sharing one would both receive that aircraft's telemetry, and commands for
   -- either would fly the same machine. Range is MAVLink's own, 1-255.
   sysid         INTEGER NOT NULL UNIQUE CHECK (sysid BETWEEN 1 AND 255),
+  -- What it carries: camera, thermal, lidar, gripper, winch, sprayer, relay. Its roles
+  -- are derived from this (packages/commands/src/roles.ts), never stored.
+  loadout       TEXT[] NOT NULL DEFAULT '{}',
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Named areas tasks target (a survey flies one). Drawn by the operator; agents refer to
+-- them by name and cannot create them — a zone is coordinates, and models do not author
+-- coordinates. polygon is [[lat, lng], ...], at least three corners.
+CREATE TABLE zones (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        TEXT NOT NULL UNIQUE,
+  polygon     JSONB NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Audit log. Approve-by-exception needs a record of what was approved, what

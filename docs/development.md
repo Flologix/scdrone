@@ -59,6 +59,8 @@ Real flights against SITL, measured.
 | `mcp-check.mjs` | an MCP client flies the fleet; ownership; pilot takeover (12) |
 | `setup-check.mjs` | an MCP agent connects aircraft, renames, preflights; disconnect refused airborne (8, needs the desktop stack) |
 | `battery-check.mjs` | the watchdog lands a drained aircraft, moving clear of a parked one first (9) |
+| `mixed-check.mjs` | a copter, a plane and a rover: registration, mode names, refusals, each type's halt/land (needs `SITL_PLANES=1 SITL_ROVERS=1`) |
+| `survey-check.mjs` | three surveyors fly a zone; one taken back mid-job, its lanes flown by the others; refusals; spacing (8; `TAKEBACK=east` parks it across the lanes) |
 | `link-loss-check.mjs` | a cut radio: stale, blind orders refused, recovery |
 | `link-check.mjs` | preflight for real aircraft (`--commands` also proves the uplink) |
 

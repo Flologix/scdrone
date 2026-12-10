@@ -67,6 +67,14 @@ export function buildHalt(sysids: readonly number[], ids: UnitIdMap): Of<"halt">
   return { verb: "halt", units: resolve(sysids, ids) };
 }
 
+/**
+ * Survey a zone — what a right-click inside one means when every selected unit can. The
+ * zone goes by id; the planner works out the lanes.
+ */
+export function buildSurvey(sysids: readonly number[], ids: UnitIdMap, zoneId: string): Of<"survey"> {
+  return { verb: "survey", units: resolve(sysids, ids), zone: zoneId };
+}
+
 export type CommandResult = {
   ok: boolean;
   verdict: string;

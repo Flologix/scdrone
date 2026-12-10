@@ -26,6 +26,7 @@ export const VERBS = [
   "orbit",
   "follow",
   "look_at",
+  "survey",
 ] as const;
 
 export type Verb = (typeof VERBS)[number];
@@ -60,7 +61,12 @@ export type Command =
   /** Maintain station relative to another unit. */
   | { verb: "follow"; units: readonly UnitId[]; target: UnitId }
   /** Point sensors at a location without moving. */
-  | { verb: "look_at"; units: readonly UnitId[]; at: LatLng };
+  | { verb: "look_at"; units: readonly UnitId[]; at: LatLng }
+  /**
+   * Fly a zone in parallel lanes, as one job the units share (survey.ts). The zone is
+   * named, never drawn by the caller; lane spacing comes from the altitude.
+   */
+  | { verb: "survey"; units: readonly UnitId[]; zone: string; alt?: Meters };
 
 /** Who issued an order. Drives ownership display on the map. */
 /**

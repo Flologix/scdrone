@@ -11,7 +11,7 @@ Two halves to the thesis:
    right-click to move, snap into formations. The interaction model is StarCraft, not a
    waypoint-list ground control station.
 2. **Agents fly through MCP.** Any agent that speaks the Model Context Protocol — Claude
-   Code, Marv, your own — connects to `/api/mcp` and gets the same nine verbs the mouse
+   Code, Marv, your own — connects to `/api/mcp` and gets the same ten verbs the mouse
    has, plus an answer to "did it happen?". The human supervises by exception and can take
    any unit back at any time.
 
@@ -131,11 +131,11 @@ claude mcp add --transport http scdrone http://127.0.0.1:3210/api/mcp
 ```
 
 Tools: `get_fleet` (every aircraft, the safety envelope), `get_order` (per-unit progress),
-and one per verb — `takeoff`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`,
+and one per verb — `takeoff`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`, `survey`,
 `halt`, `land`. Every verb takes an optional `wait_s` to reply only once the order has
 finished. Setup tools let an agent get aircraft ready without anyone typing a port name:
 `list_connections`, `connect` (with `wait_s`, until aircraft answer), `disconnect`
-(refused while an aircraft on that link is airborne), `add_aircraft`, `rename_aircraft`
+(refused while an aircraft on that link is airborne), `add_aircraft`, `rename_aircraft`, `set_loadout`
 and `preflight` (go/no-go per aircraft, each failed check with its reason). Agents cannot
 change the safety limits — that stays an operator act. Units can be named (`"SITL-1"`) rather than given by id. Set
 `SCDRONE_MCP_TOKEN` whenever port 3210 is reachable from anywhere but localhost.

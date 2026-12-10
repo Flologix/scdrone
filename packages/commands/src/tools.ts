@@ -118,6 +118,15 @@ export function commandTools(): ToolSchema[] {
       ["target"],
     ),
     tool("look_at", "Point unit sensors at a location without moving them.", { lat, lng }, ["lat", "lng"]),
+    tool(
+      "survey",
+      "Survey a named zone: the units fly it in parallel lanes, sharing the work, until every lane is flown. Lane spacing and direction are computed. Needs units with a camera, thermal camera or lidar in their loadout. get_fleet lists the zones.",
+      {
+        zone: { type: "string", description: "Name of the zone, as get_fleet lists it." },
+        alt: { type: "number", description: "Optional. Altitude above home in metres; lower means more detail and more lanes. Default 30." },
+      },
+      ["zone"],
+    ),
   ];
 }
 
@@ -217,5 +226,16 @@ export function parseToolCall(name: string, args: Record<string, unknown>): Comm
 
     case "look_at":
       return { verb: "look_at", units: unitIds, at: requireLatLng(args) };
+
+    case "survey": {
+      if (typeof args.zone !== "string" || args.zone.trim().length === 0) {
+        throw new Error("missing_zone: `zone` must be the name of a zone");
+      }
+      const alt = num(args.alt);
+      if (alt != null && alt <= 0) throw new Error("bad_altitude: `alt` must be above zero");
+      return alt == null
+        ? { verb: "survey", units: unitIds, zone: args.zone.trim() }
+        : { verb: "survey", units: unitIds, zone: args.zone.trim(), alt };
+    }
   }
 }

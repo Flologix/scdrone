@@ -71,6 +71,9 @@ services:
     platform: linux/amd64
     environment:
       SITL_COUNT: ${SITL_COUNT:-3}
+      # A mixed fleet: SITL_PLANES=1 SITL_ROVERS=1 docker compose up -d sitl
+      SITL_PLANES: ${SITL_PLANES:-0}
+      SITL_ROVERS: ${SITL_ROVERS:-0}
       BRIDGE_ADDR: bridge:14550
     depends_on: [bridge]
     # Healthy once the copters can actually arm. ArduPilot's own pre-arm bit goes up ~10 s

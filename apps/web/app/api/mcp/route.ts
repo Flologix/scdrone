@@ -12,6 +12,7 @@
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createMcpServer } from "@/src/mcp";
+import { sessionClosed } from "@/src/agents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,8 +50,10 @@ async function handle(req: Request): Promise<Response> {
     enableJsonResponse: true,
     onsessioninitialized: (id) => { sessions.set(id, transport); },
   });
-  transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
-  await createMcpServer(agent).connect(transport);
+  transport.onclose = () => {
+    if (transport.sessionId) { sessions.delete(transport.sessionId); sessionClosed(transport.sessionId); }
+  };
+  await createMcpServer(agent, () => transport.sessionId).connect(transport);
   return transport.handleRequest(req);
 }
 

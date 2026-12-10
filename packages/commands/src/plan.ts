@@ -14,6 +14,7 @@ import { formationOffsets } from "./formationOffsets.js";
 import { bodyToENU, frameAt, fromENU } from "./frame.js";
 import { getBearing, movePoint } from "./geodesy.js";
 import { assignSlotIndices } from "./slots.js";
+import { startSurvey, surveyTargets } from "./survey.js";
 import type { LatLng } from "./types.js";
 import { centroidOf, unitsById, type Unit, type WorldState } from "./world.js";
 
@@ -206,6 +207,10 @@ export function plan(command: Command, world: WorldState): UnitTarget[] {
       }
       return followStation(units, unitsById(world, [command.target])[0]!);
     }
+
+    case "survey":
+      // Where each unit starts: the near end of its strip's first lane.
+      return surveyTargets(startSurvey(command, world), world);
 
     case "look_at": {
       // Pure sensor command: `at: null` means "do not move".

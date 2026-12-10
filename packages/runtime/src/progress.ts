@@ -16,7 +16,7 @@ export type UnitState =
   | "accepted"
   /** The order's goal is met: at the target, at altitude, landed, stopped, facing. */
   | "arrived"
-  /** A continuous order (orbit, follow) is established and being held. */
+  /** A continuous order (orbit, follow) is established and being held; a survey is under way. */
   | "active"
   /** The autopilot refused a command for this order. */
   | "rejected"
@@ -84,6 +84,12 @@ export function goalReached(
       return Math.abs(r - command.radius) <= ESTABLISHED_M ? "active" : null;
     }
 
+    case "survey":
+      // Working once it reaches the start of its first lane. The job decides the rest:
+      // the Fleet marks it arrived when every lane is flown.
+      return target.at && distanceMeters(target.at.lat, target.at.lng, sample.lat, sample.lng) <= ESTABLISHED_M
+        ? "active" : null;
+
     case "follow":
       // Established once on station; the station moves with the leader afterwards, so
       // the order-time target is only the first one.
@@ -116,6 +122,7 @@ export function deadlineMs(command: Command, target: UnitTarget, from: Telemetry
     case "look_at": return 20_000;
     case "orbit":
     case "follow":
+    case "survey":
     case "goto":
     case "move":
     case "form_up": {

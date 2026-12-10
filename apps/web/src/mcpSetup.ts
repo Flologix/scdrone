@@ -13,7 +13,7 @@
 // link is open and aircraft have answered, and preflight is a verdict from telemetry.
 
 import { parseUri } from "@scdrone/link/src/uri.js";
-import type { VehicleClass } from "@scdrone/commands";
+import { isLoadoutItem, LOADOUT_ITEMS, rolesOf, type VehicleClass } from "@scdrone/commands";
 import {
   addLink, deleteLink, getPool, insertUnit, loadLinks, preflight, setLinkEnabled, updateUnit, UnitConflict,
 } from "@scdrone/runtime";
@@ -77,6 +77,15 @@ export function setupTools() {
         name: { type: "string", description: "Optional. The new name." },
         vehicle_class: { type: "string", enum: CLASSES },
       }, ["unit"]),
+    },
+    {
+      name: "set_loadout",
+      description:
+        "Say what an aircraft carries — its loadout decides its roles: a camera, thermal camera or lidar makes it a surveyor (it can survey a zone). Replaces the whole list; [] for a bare airframe. A unit with edge AI will report its own; for a plain autopilot this is how the platform knows.",
+      inputSchema: obj({
+        unit: { type: "string", description: "Name or id." },
+        loadout: { type: "array", items: { type: "string", enum: LOADOUT_ITEMS }, description: "What it carries." },
+      }, ["unit", "loadout"]),
     },
     {
       name: "preflight",
@@ -195,6 +204,18 @@ export async function callSetupTool(name: string, args: Json, agentId: string): 
       if (err instanceof UnitConflict) return { body: { error: "conflict", field: err.field, detail: err.message }, isError: true };
       throw err;
     }
+  }
+
+  if (name === "set_loadout") {
+    const unit = find(args.unit);
+    if (!unit) return { body: { error: "unknown_aircraft", unit: args.unit }, isError: true };
+    const items = Array.isArray(args.loadout) ? args.loadout.map(String) : null;
+    const bad = items?.filter((i) => !isLoadoutItem(i)) ?? [];
+    if (!items || bad.length) return { body: { error: "bad_loadout", unknown: bad, allowed: LOADOUT_ITEMS }, isError: true };
+    const loadout = [...new Set(items)];
+    await updateUnit(db, unit.id, { loadout });
+    log(agentId, `set_loadout ${unit.name} → [${loadout.join(", ")}]`);
+    return { body: { name: unit.name, loadout, roles: rolesOf(loadout) } };
   }
 
   if (name === "preflight") {
