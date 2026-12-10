@@ -219,3 +219,17 @@ export function drawLane(ctx: CanvasRenderingContext2D, x1: number, y1: number, 
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
 }
+
+/** A lane of a survey under way: solid once flown, dashed while still to fly. */
+export function drawSurveyLane(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, flown: boolean): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = flown ? 0.85 : 0.4;
+  ctx.lineWidth = flown ? 2.5 : 1;
+  if (!flown) ctx.setLineDash([3, 5]);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}

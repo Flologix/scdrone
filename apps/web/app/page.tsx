@@ -38,7 +38,7 @@ export default function Home() {
   const { selected, setSelected, marquee, onProject, groups } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
-  const { controllers, agents, ownership, pending: pendingApprovals } = useFleet();
+  const { controllers, agents, surveys, ownership, pending: pendingApprovals } = useFleet();
   const flightLog = useFlightLog();
   // Spoken (or typed) orders, through the same send() as every gesture.
   const voice = useVoice({
@@ -249,6 +249,7 @@ export default function Home() {
             hotZoneId={pending?.kind === "survey" ? pending.zone.id : null}
             draft={zoneDraw.draft}
             lanes={lanes}
+            surveys={surveys}
             onProject={onProject}
           />
         ) : null}
@@ -267,6 +268,7 @@ export default function Home() {
         <ControllerRail controllers={controllers} agents={agents} names={nameById} onTakeBack={onTakeBack} />
         <ZonesPanel
           zones={zones}
+          surveys={surveys}
           drawing={drawing}
           corners={zoneDraw.draft?.length ?? 0}
           naming={zoneDraw.naming}

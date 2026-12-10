@@ -5,9 +5,12 @@
 
 import { useState } from "react";
 import type { LatLng, Zone } from "@scdrone/commands";
+import type { RunningSurvey } from "../world/useFleet";
 
 export type ZonesPanelProps = {
   zones: readonly Zone[];
+  /** Surveys under way, shown on the row of the zone each is flying. */
+  surveys?: readonly RunningSurvey[];
   drawing: boolean;
   /** Corners placed so far while drawing. */
   corners: number;
@@ -19,7 +22,7 @@ export type ZonesPanelProps = {
   onDelete: (id: string) => void;
 };
 
-export function ZonesPanel({ zones, drawing, corners, naming, onDraw, onCancel, onSave, onDelete }: ZonesPanelProps) {
+export function ZonesPanel({ zones, surveys = [], drawing, corners, naming, onDraw, onCancel, onSave, onDelete }: ZonesPanelProps) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -70,9 +73,19 @@ export function ZonesPanel({ zones, drawing, corners, naming, onDraw, onCancel, 
           none — draw one, then right-click it with surveyors selected
         </div>
       ) : (
-        zones.map((z) => (
-          <div key={z.id} style={{ ...mono, display: "flex", alignItems: "center", padding: "6px 10px", borderBottom: "1px solid var(--line)" }}>
+        zones.map((z) => {
+          const s = surveys.find((x) => x.zoneId === z.id);
+          return (
+          <div key={z.id} style={{ ...mono, display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderBottom: "1px solid var(--line)", position: "relative" }}>
             <span style={{ color: "var(--paper)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{z.name}</span>
+            {s ? (
+              <span style={{ color: "var(--signal)", fontSize: 10 }} title="survey under way">
+                SURVEY {s.progress.done}/{s.progress.total}{s.progress.skipped ? ` · ${s.progress.skipped} skipped` : ""}
+              </span>
+            ) : null}
+            {s ? (
+              <span style={{ position: "absolute", left: 0, bottom: 0, height: 2, background: "var(--signal)", width: `${(100 * s.progress.done) / Math.max(s.progress.total, 1)}%` }} />
+            ) : null}
             <button
               className="btn"
               title={`Delete ${z.name}`}
@@ -82,7 +95,8 @@ export function ZonesPanel({ zones, drawing, corners, naming, onDraw, onCancel, 
               ×
             </button>
           </div>
-        ))
+          );
+        })
       )}
     </div>
   );

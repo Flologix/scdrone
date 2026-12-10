@@ -337,9 +337,26 @@ export class Fleet {
   }
 
   /** Continuous orders currently being held. */
-  tasks(): Array<{ orderId: string; verb: string; units: string[]; started: boolean }> {
+  tasks(): Array<{ orderId: string; verb: string; units: string[]; started: boolean; progress?: OrderStatus["progress"] }> {
     return [...this.#tasks.values()].map((t) => ({
       orderId: t.orderId, verb: t.command.verb, units: [...t.units], started: t.startedAt != null,
+      ...(t.job ? { progress: laneProgress(t.job) } : {}),
+    }));
+  }
+
+  /**
+   * Every survey under way, with its lanes — for the map to draw which are flown and
+   * which are left. Kept apart from tasks() so an agent's get_fleet is not a list of
+   * coordinates.
+   */
+  surveys(): Array<{
+    orderId: string; zoneId: string; issuedBy: Issuer; units: string[];
+    lanes: SurveyJob["lanes"]; done: boolean[]; skipped: number[]; progress: NonNullable<OrderStatus["progress"]>;
+  }> {
+    return [...this.#tasks.values()].filter((t) => t.job).map((t) => ({
+      orderId: t.orderId, zoneId: t.job!.zoneId, issuedBy: this.#orders.get(t.orderId)?.status.issuedBy ?? { kind: "pilot" },
+      units: [...t.units], lanes: t.job!.lanes, done: t.job!.done, skipped: Object.keys(t.job!.skipped).map(Number),
+      progress: laneProgress(t.job!),
     }));
   }
 

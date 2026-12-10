@@ -45,7 +45,9 @@ selected, or outside a zone, right-click is still *move here*.)
 - **Lanes** run along the zone's longest side, spaced from the camera footprint at the
   survey altitude (30 m unless an agent asks otherwise): 12.6 m apart at 30 m, with 70 %
   side overlap. Each unit takes a strip on its side of the zone and flies it back and forth.
-- **Progress** counts lanes: *"4 of 6 lanes"*. Each unit shows how many it has left.
+- **Progress** counts lanes: *"4 of 6 lanes"*. On the map, a running survey's lanes are
+  drawn solid once flown and dashed while still to fly, and the zone's row in the Zones
+  panel reads *SURVEY 4/6* with a bar.
 - **The job owns the lanes, not the drone.** Take a unit back, or let the battery watchdog
   land it, and its unflown lanes go to the others. A unit that finishes early takes the far
   half of whoever has the most left.

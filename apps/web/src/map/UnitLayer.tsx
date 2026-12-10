@@ -11,7 +11,8 @@ import { useEffect, useRef } from "react";
 import type { Map as MlMap } from "maplibre-gl";
 import type { Lane, LatLng, Zone } from "@scdrone/commands";
 import type { WorldStore } from "../world/worldStore";
-import { agentColor, drawGhost, drawLane, drawMarquee, drawOrderLine, drawOwnerHalo, drawUnit, drawZone, unitColor } from "./draw";
+import type { RunningSurvey } from "../world/useFleet";
+import { agentColor, drawGhost, drawLane, drawMarquee, drawOrderLine, drawOwnerHalo, drawSurveyLane, drawUnit, drawZone, unitColor } from "./draw";
 import type { ScreenPoint } from "./hitTest";
 
 export type Ghost = { lat: number; lng: number; fromSysid?: number };
@@ -36,17 +37,19 @@ export type UnitLayerProps = {
   draft: readonly LatLng[] | null;
   /** Survey lanes the pending order would fly. */
   lanes: readonly Lane[];
+  /** Surveys under way: lanes flown drawn solid, lanes left dashed. */
+  surveys: readonly RunningSurvey[];
   /** Receives each frame's projected unit positions, so pointer handlers can hit-test
    *  against exactly what is on screen. */
   onProject: (points: ScreenPoint[]) => void;
 };
 
-export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, onProject }: UnitLayerProps) {
+export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, surveys, onProject }: UnitLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // Props are mirrored into refs so the loop always sees the latest values without
   // being torn down and restarted on every prop change.
-  const propsRef = useRef({ selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, onProject });
-  propsRef.current = { selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, onProject };
+  const propsRef = useRef({ selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, surveys, onProject });
+  propsRef.current = { selected, marquee, ghosts, ownership, idBySysid, zones, hotZoneId, draft, lanes, surveys, onProject };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -66,7 +69,7 @@ export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, id
     window.addEventListener("resize", resize);
 
     const frame = () => {
-      const { selected: sel, marquee: mq, ghosts: gh, ownership: own, idBySysid: ids, zones: zs, hotZoneId: hot, draft: dr, lanes: ln, onProject: emit } = propsRef.current;
+      const { selected: sel, marquee: mq, ghosts: gh, ownership: own, idBySysid: ids, zones: zs, hotZoneId: hot, draft: dr, lanes: ln, surveys: sv, onProject: emit } = propsRef.current;
       const now = Date.now();
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
@@ -80,6 +83,14 @@ export function UnitLayer({ map, store, selected, marquee, ghosts, ownership, id
         const a = px(l.a);
         const b = px(l.b);
         drawLane(ctx, a.x, a.y, b.x, b.y);
+      }
+      for (const s of sv) {
+        s.lanes.forEach((l, i) => {
+          if (s.skipped.includes(i)) return;
+          const a = px(l.a);
+          const b = px(l.b);
+          drawSurveyLane(ctx, a.x, a.y, b.x, b.y, s.done[i] === true);
+        });
       }
 
       const points: ScreenPoint[] = [];

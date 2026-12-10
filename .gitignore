@@ -16,3 +16,10 @@ apps/desktop/build/
 
 # speech-to-text runtime and model, fetched by apps/web/scripts/voice-assets.mjs
 apps/web/public/voice/
+
+# demo video: footage, renders and the renderer's browser driver (trailer/director.mjs records)
+trailer/node_modules/
+trailer/footage/
+trailer/out/
+trailer/stills/
+trailer/footage.log
