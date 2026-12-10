@@ -55,7 +55,7 @@ export function Roster({ roster, selected, onSelect }: RosterProps) {
               {u.vehicleClass === "fixed_wing" ? "PLANE" : u.vehicleClass === "rover" ? "ROVER" : ""}
             </span>
             <span style={{ width: 52, color: "var(--muted)" }}>
-              {u.altRelM == null ? "—" : `${u.altRelM.toFixed(0)} m`}
+              {u.altRelM == null ? "—" : `${Math.round(u.altRelM)} m`}
             </span>
             <span style={{ width: 40, color: "var(--muted)" }}>
               {u.batteryPct == null ? "—" : `${u.batteryPct}%`}

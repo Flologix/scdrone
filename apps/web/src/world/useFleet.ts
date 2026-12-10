@@ -15,6 +15,9 @@ export type Controller = {
   units: Array<{ unitId: string; state: string }>;
 };
 
+/** An MCP agent that is connected, whether or not it is flying anything. */
+export type ConnectedAgent = { agentId: string; connectedAt: number; lastSeenAt: number };
+
 export type PendingApproval = {
   id: string;
   command: { verb: string; units: string[] };
@@ -27,6 +30,7 @@ const POLL_MS = 1_000;
 
 export function useFleet() {
   const [controllers, setControllers] = useState<Controller[]>([]);
+  const [agents, setAgents] = useState<ConnectedAgent[]>([]);
   const [ownership, setOwnership] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingApproval[]>([]);
 
@@ -40,6 +44,7 @@ export function useFleet() {
         ]);
         if (!live) return;
         setControllers(f.controllers ?? []);
+        setAgents(f.agents ?? []);
         setOwnership(f.ownership ?? {});
         setPending(p.pending ?? []);
       } catch {
@@ -52,7 +57,7 @@ export function useFleet() {
     return () => { live = false; clearInterval(t); };
   }, []);
 
-  return { controllers, ownership, pending };
+  return { controllers, agents, ownership, pending };
 }
 
 export async function decide(orderId: string, decision: "approve" | "refuse"): Promise<void> {

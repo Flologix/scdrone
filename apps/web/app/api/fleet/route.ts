@@ -1,8 +1,10 @@
 // GET /api/fleet — who is flying what, right now.
 //
 // `controllers` lists each agent's live orders and the units under them; `ownership` is
-// the same thing flattened to unit → agent, which is what the map's halos need.
+// the same thing flattened to unit → agent, which is what the map's halos need. `agents`
+// is every connected MCP agent, flying or not.
 
+import { connectedAgents } from "@/src/agents";
 import { getRuntime } from "@/src/runtime";
 
 export const runtime = "nodejs";
@@ -13,5 +15,5 @@ export async function GET() {
   const controllers = rt.fleet.controllers();
   const ownership: Record<string, string> = {};
   for (const c of controllers) for (const u of c.units) ownership[u.unitId] = c.agentId;
-  return Response.json({ controllers, ownership, tasks: rt.fleet.tasks() });
+  return Response.json({ controllers, ownership, agents: connectedAgents(), tasks: rt.fleet.tasks() });
 }

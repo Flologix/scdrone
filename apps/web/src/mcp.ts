@@ -20,6 +20,7 @@ import { commandTools, isVerb, parseToolCall, type Order } from "@scdrone/comman
 import { UnitsHeld, type OrderStatus } from "@scdrone/runtime";
 import { getRuntime } from "./runtime";
 import { callSetupTool, isSetupTool, setupTools } from "./mcpSetup";
+import { agentSeen } from "./agents";
 
 // Under the 60 s request timeout most MCP clients default to, so a waiting call always
 // answers before the client gives up on it. Longer waits are a second get_order.
@@ -94,7 +95,7 @@ function present(status: OrderStatus, names: Map<string, string>): Json {
 const waitSeconds = (v: unknown) => Math.min(Math.max(typeof v === "number" ? v : 0, 0), MAX_WAIT_S);
 
 /** A fresh MCP server for one session. `agentName` is resolved lazily from the client's handshake. */
-export function createMcpServer(agentOverride: string | null): Server {
+export function createMcpServer(agentOverride: string | null, sessionId: () => string | undefined = () => undefined): Server {
   const server = new Server(
     { name: "scdrone", version: "0.1.0" },
     {
@@ -106,9 +107,15 @@ export function createMcpServer(agentOverride: string | null): Server {
 
   const agentId = () => `mcp:${agentOverride ?? server.getClientVersion()?.name ?? "anonymous"}`;
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools() }));
+  // Seen on connect and on every call, so the map's Agents panel shows an agent that is
+  // connected but not flying anything yet (agents.ts).
+  const seen = () => agentSeen(agentId(), sessionId());
+  server.oninitialized = seen;
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => { seen(); return { tools: tools() }; });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    seen();
     const name = req.params.name;
     const args = (req.params.arguments ?? {}) as Json;
     if (isSetupTool(name)) {

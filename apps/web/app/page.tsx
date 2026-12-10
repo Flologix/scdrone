@@ -34,7 +34,7 @@ export default function Home() {
   const { selected, setSelected, marquee, onProject, groups } = useSelection(map);
   // `pending` is already the ghost-preview command in this file; approvals get their
   // own name rather than shadowing it.
-  const { controllers, ownership, pending: pendingApprovals } = useFleet();
+  const { controllers, agents, ownership, pending: pendingApprovals } = useFleet();
   const flightLog = useFlightLog();
   // Spoken (or typed) orders, through the same send() as every gesture.
   const voice = useVoice({
@@ -228,7 +228,7 @@ export default function Home() {
         }}
       >
         <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
-        <ControllerRail controllers={controllers} names={nameById} onTakeBack={onTakeBack} />
+        <ControllerRail controllers={controllers} agents={agents} names={nameById} onTakeBack={onTakeBack} />
       </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       {/* Right rail: what needs a decision, then the vertical view the map cannot give. */}
