@@ -8,8 +8,12 @@ import { UnitLayer } from "@/src/map/UnitLayer";
 import { useSelection } from "@/src/map/useSelection";
 import { useGhosts, type PendingCommand } from "@/src/map/useGhosts";
 import {
-  buildFormUp, buildGoto, buildHalt, buildLand, buildTakeoff, postCommand, type UnitIdMap,
+  buildFormUp, buildGoto, buildHalt, buildLand, buildSurvey, buildTakeoff, postCommand, type UnitIdMap,
 } from "@/src/map/issueCommand";
+import { useZoneDraw } from "@/src/map/useZoneDraw";
+import { zoneAt } from "@/src/map/zones";
+import { useZones } from "@/src/world/useZones";
+import { ZonesPanel } from "@/src/ui/ZonesPanel";
 import { useWorld } from "@/src/world/useWorld";
 import { Roster } from "@/src/ui/Roster";
 import { Readout } from "@/src/ui/Readout";
@@ -48,10 +52,15 @@ export default function Home() {
     }),
     send: (command) => send(() => command),
   });
-  // Esc drops a spoken order waiting for "confirm" before it opens the menu.
-  const menu = useGameMenu(() => voice.cancel());
+  const { zones, create: createZone, remove: removeZone } = useZones();
+  const zoneDraw = useZoneDraw(map);
+  // Esc abandons a zone being drawn, then a spoken order waiting for "confirm", before it
+  // opens the menu.
+  const menu = useGameMenu(() => zoneDraw.cancel() || voice.cancel());
   const [idBySysid, setIdBySysid] = useState<UnitIdMap>({});
   const [nameById, setNameById] = useState<Record<string, string>>({});
+  /** sysid → roles, from each unit's loadout. A role decides what a right-click means. */
+  const [rolesBySysid, setRolesBySysid] = useState<Record<number, string[]>>({});
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [lastVerdict, setLastVerdict] = useState<{ verdict: string; detail?: string } | null>(null);
 
@@ -64,25 +73,41 @@ export default function Home() {
     lastRegistryFetch.current = Date.now();
     void fetch("/api/command")
       .then((r) => r.json())
-      .then((b: { units: Array<{ id: string; name: string; sysid: number | null }> }) => {
+      .then((b: { units: Array<{ id: string; name: string; sysid: number | null; roles?: string[] }> }) => {
         const m: UnitIdMap = {};
         const names: Record<string, string> = {};
+        const roles: Record<number, string[]> = {};
         for (const u of b.units) {
-          if (u.sysid != null) m[u.sysid] = u.id;
+          if (u.sysid != null) { m[u.sysid] = u.id; roles[u.sysid] = u.roles ?? []; }
           names[u.id] = u.name;
         }
         setIdBySysid(m);
         setNameById(names);
+        setRolesBySysid(roles);
       })
       .catch(() => setLastVerdict({ verdict: "error", detail: "could not load unit registry" }));
   }, []);
-  useEffect(() => loadRegistry(), [loadRegistry]);
+  useEffect(() => {
+    loadRegistry();
+    // A loadout changed on the Fleet page or by an agent (set_loadout) changes what a
+    // right-click means, so the registry is refreshed now and then, not only on load.
+    const t = setInterval(loadRegistry, 5_000);
+    return () => clearInterval(t);
+  }, [loadRegistry]);
   useEffect(() => {
     const unknown = roster.some((r) => idBySysid[r.sysid] == null);
     if (unknown && Date.now() - lastRegistryFetch.current > 3_000) loadRegistry();
   }, [roster, idBySysid, loadRegistry]);
 
-  const ghosts = useGhosts(store, selected, idBySysid, pending);
+  const { ghosts, lanes } = useGhosts(store, selected, idBySysid, pending);
+
+  // The smart right-click: inside a zone, with every selected unit able to survey, the
+  // order is "survey it" — as a right-click on minerals is "mine" to an SCV.
+  const canSurvey = useMemo(
+    () => selected.size > 0 && [...selected].every((s) => rolesBySysid[s]?.includes("surveyor")),
+    [selected, rolesBySysid],
+  );
+  const drawing = zoneDraw.draft != null;
 
   // A unit above this is flying, so the altitude box commands a climb rather than a
   // takeoff. Well clear of the ground noise a landed aircraft reports.
@@ -114,19 +139,26 @@ export default function Home() {
     if (!map) return;
     const host = map.getCanvasContainer();
 
-    const hover = (e: MouseEvent) => {
-      if (selected.size === 0) { setPending(null); return; }
+    const at = (e: MouseEvent) => {
       const r = host.getBoundingClientRect();
       const ll = map.unproject([e.clientX - r.left, e.clientY - r.top]);
-      setPending({ kind: "goto", at: { lat: ll.lat, lng: ll.lng } });
+      return { lat: ll.lat, lng: ll.lng };
+    };
+    const target = (p: { lat: number; lng: number }) => (canSurvey ? zoneAt(p, zones) : null);
+
+    const hover = (e: MouseEvent) => {
+      if (selected.size === 0 || drawing) { setPending(null); return; }
+      const p = at(e);
+      const zone = target(p);
+      setPending(zone ? { kind: "survey", zone } : { kind: "goto", at: p });
     };
 
     const commit = (e: MouseEvent) => {
       e.preventDefault();
-      if (selected.size === 0) return;
-      const r = host.getBoundingClientRect();
-      const ll = map.unproject([e.clientX - r.left, e.clientY - r.top]);
-      void send(() => buildGoto(selectedSysids, idBySysid, { lat: ll.lat, lng: ll.lng }));
+      if (selected.size === 0 || drawing) return;
+      const p = at(e);
+      const zone = target(p);
+      void send(() => (zone ? buildSurvey(selectedSysids, idBySysid, zone.id) : buildGoto(selectedSysids, idBySysid, p)));
     };
 
     host.addEventListener("mousemove", hover);
@@ -135,7 +167,7 @@ export default function Home() {
       host.removeEventListener("mousemove", hover);
       host.removeEventListener("contextmenu", commit);
     };
-  }, [map, selected, selectedSysids, idBySysid, send]);
+  }, [map, selected, selectedSysids, idBySysid, send, canSurvey, zones, drawing]);
 
   const onFormUp = useCallback(
     (shape: FormationId, inPlace: boolean) => {
@@ -213,6 +245,10 @@ export default function Home() {
             ghosts={ghosts}
             ownership={ownership}
             idBySysid={idBySysid}
+            zones={zones}
+            hotZoneId={pending?.kind === "survey" ? pending.zone.id : null}
+            draft={zoneDraw.draft}
+            lanes={lanes}
             onProject={onProject}
           />
         ) : null}
@@ -227,8 +263,22 @@ export default function Home() {
           maxHeight: "calc(100vh - 84px)", overflowY: "auto", paddingRight: 4,
         }}
       >
-        <Roster roster={roster} selected={selected} onSelect={onRosterSelect} />
+        <Roster roster={roster} selected={selected} onSelect={onRosterSelect} roles={rolesBySysid} />
         <ControllerRail controllers={controllers} agents={agents} names={nameById} onTakeBack={onTakeBack} />
+        <ZonesPanel
+          zones={zones}
+          drawing={drawing}
+          corners={zoneDraw.draft?.length ?? 0}
+          naming={zoneDraw.naming}
+          onDraw={zoneDraw.start}
+          onCancel={() => void zoneDraw.cancel()}
+          onSave={async (name) => {
+            const err = await createZone(name, zoneDraw.naming ?? []);
+            if (!err) zoneDraw.done();
+            return err;
+          }}
+          onDelete={(id) => void removeZone(id)}
+        />
       </div>
       <Readout connected={connected} selectedCount={selected.size} lastVerdict={lastVerdict} />
       {/* Right rail: what needs a decision, then the vertical view the map cannot give. */}

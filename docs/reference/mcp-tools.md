@@ -12,8 +12,9 @@ Units may be named by id or name (`"Aircraft 2"`, `"Falcon-1"`) in every tool.
 Every aircraft with live telemetry (heard in the last 10 s): `id`, `name`, `sysid`, `lat`,
 `lng`, `alt_rel_m`, `heading_deg`, `speed_mps`, `battery_pct`, `armed`, `mode`, `gps_fix`,
 `gps_sats`, `ekf_ok`, `ready_to_arm` (the autopilot's pre-arm verdict), `telemetry_age_ms`,
-`order_id` (the order that owns it), `controlled_by` (which agent, if any). Also
-`registered_but_silent`, the site `envelope`, held orbits/follows, and `you_are`.
+`loadout`, `roles`, `order_id` (the order that owns it), `controlled_by` (which agent, if
+any). Also `zones` (`name`, `center`, `extent_m`, `survey_lanes_at_30m`),
+`registered_but_silent`, the site `envelope`, held orbits/follows/surveys, and `you_are`.
 
 ### `get_order`
 
@@ -22,7 +23,7 @@ Every aircraft with live telemetry (heard in the last 10 s): `id`, `name`, `sysi
 | `order_id` (required) | from a command tool |
 | `wait_s` | wait up to this long (max 50) for it to finish |
 
-Returns `verdict`, `done`, and per-unit `state` (`sent`, `accepted`, `arrived`, `active`,
+Returns `verdict`, `done`, `progress` for a survey (*"4 of 6 lanes"*, *", 1 skipped"*), and per-unit `state` (`sent`, `accepted`, `arrived`, `active`,
 `rejected`, `refused`, `queued`, `superseded`, `stopped`, `timeout`), with `detail`,
 `distance_to_target_m`, and recent autopilot messages.
 
@@ -43,6 +44,7 @@ and returns the same shape as `get_order`, plus `refused_because` (hard limits) 
 | `orbit` | `lat`, `lng`, `radius` | circle a point, evenly spaced, facing in |
 | `follow` | `target` | keep station on another unit |
 | `look_at` | `lat`, `lng` | turn to face a point |
+| `survey` | `zone`, `alt`? | fly a named zone in lanes as one shared job until every lane is flown (`done` only then); needs airborne units with a camera, thermal or lidar loadout. See [Roles, zones and surveys](../guide/tasks.md) |
 
 Errors: `bad_arguments` (with what was wrong), `units_held` (another agent is flying them),
 `unknown_tool`.
@@ -56,6 +58,7 @@ Errors: `bad_arguments` (with what was wrong), `units_held` (another agent is fl
 | `disconnect` | `uri`, `pause`? | remove a connection (or pause it). **Refused** (`aircraft_airborne`) while an aircraft on it is flying |
 | `add_aircraft` | `name`, `sysid`, `vehicle_class`? | register one before it is talking |
 | `rename_aircraft` | `unit`, `name`?, `vehicle_class`? | rename, or set `multicopter` / `rover` / `fixed_wing` |
+| `set_loadout` | `unit`, `loadout` | what it carries (`camera`, `thermal`, `lidar`, `gripper`, `winch`, `sprayer`, `relay`); returns the `roles` that gives it |
 | `preflight` | `units`? | go/no-go per aircraft: `telemetry`, `gps`, `ekf`, `prearm`, `battery`, `geofence`, each with a reason; `all_go` |
 
 `uri` forms: `/dev/ttyUSB0:57600`, `COM3:57600`, `udpin:0.0.0.0:14550`,

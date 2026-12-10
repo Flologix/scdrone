@@ -1,6 +1,6 @@
 // Editing and removing one aircraft.
 
-import type { VehicleClass } from "@scdrone/commands";
+import { isLoadoutItem, LOADOUT_ITEMS, type VehicleClass } from "@scdrone/commands";
 import { deleteUnit, getPool, UnitConflict, updateUnit } from "@scdrone/runtime";
 import { getRuntime } from "@/src/runtime";
 
@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => ({}))) as {
-    name?: unknown; sysid?: unknown; vehicle_class?: unknown;
+    name?: unknown; sysid?: unknown; vehicle_class?: unknown; loadout?: unknown;
   };
 
-  const patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass } = {};
+  const patch: { name?: string; sysid?: number; vehicleClass?: VehicleClass; loadout?: string[] } = {};
   if (typeof body.name === "string" && body.name.trim()) patch.name = body.name.trim();
   if (body.sysid != null) {
     const n = Number(body.sysid);
@@ -23,12 +23,20 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     patch.sysid = n;
   }
   if (typeof body.vehicle_class === "string") patch.vehicleClass = body.vehicle_class as VehicleClass;
+  // What it carries decides its roles (roles.ts) — a camera makes it a surveyor.
+  if (body.loadout != null) {
+    const items = Array.isArray(body.loadout) ? body.loadout.map(String) : null;
+    if (!items || !items.every(isLoadoutItem)) {
+      return Response.json({ error: "bad_loadout", allowed: LOADOUT_ITEMS }, { status: 400 });
+    }
+    patch.loadout = [...new Set(items)];
+  }
 
   const rt = await getRuntime();
   try {
     const unit = await updateUnit(getPool(rt.config.databaseUrl), id, patch);
     if (!unit) return Response.json({ error: "not_found" }, { status: 404 });
-    return Response.json({ id: unit.id, name: unit.name, sysid: unit.sysid });
+    return Response.json({ id: unit.id, name: unit.name, sysid: unit.sysid, loadout: unit.loadout });
   } catch (err) {
     if (err instanceof UnitConflict) {
       return Response.json({ error: "conflict", field: err.field, detail: err.message }, { status: 409 });

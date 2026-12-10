@@ -10,6 +10,7 @@
 import type { Command, Order, UnitTarget } from "./command.js";
 import { distanceMeters } from "./geodesy.js";
 import { plan } from "./plan.js";
+import { startSurvey, surveyWaypoints } from "./survey.js";
 import { unsupportedReason } from "./vehicles.js";
 import type { LatLng, Meters, UnitId } from "./types.js";
 import { unitsById, type WorldState } from "./world.js";
@@ -71,6 +72,9 @@ export type Verdict =
   /** Legal but beyond delegated authority — queue for operator approval. */
   | { kind: "exceeds-authority"; reasons: Violation[]; targets: UnitTarget[] };
 
+/** Below this, an aircraft is on the ground as far as starting a survey goes. */
+const SURVEY_MIN_ALT_M = 3;
+
 /** Float slack so a formation generated exactly at the floor is not falsely refused. */
 const SPACING_SLACK_M = 0.01;
 
@@ -104,10 +108,33 @@ export function check(order: Order, envelope: Envelope, world: WorldState): Verd
     violations = violations.filter((v) => v.rule !== "geofence" && !(command.verb === "halt" && v.rule === "min_spacing"));
   }
 
+  // A survey's targets are only where each unit starts. Every lane end is held to the
+  // ceiling and the fence now, one at a time — spacing between them is not the point (a
+  // unit's own lanes are metres apart by design), and the tick checks each setpoint
+  // against the other units as it goes.
+  if (command.verb === "survey") {
+    // An aircraft must already be flying. The bridge turns a goto to a grounded aircraft
+    // into a takeoff, so a survey would otherwise launch it as a side effect — measured in
+    // SITL, it tried exactly that on two whose own takeoff had failed. Taking off is an
+    // order of its own. A rover surveys from the ground.
+    for (const u of unitsById(world, command.units)) {
+      if (u.vehicleClass !== "rover" && u.altRelM < SURVEY_MIN_ALT_M) {
+        violations.push({ rule: "unplannable", message: `on_ground: ${u.name} is not flying — take off before surveying` });
+      }
+    }
+    const job = startSurvey(command, world);
+    const seen = new Set(violations.map((v) => v.message));
+    for (const w of surveyWaypoints(job, world)) {
+      for (const v of targetViolations([w], envelope, world, world.units.map((u) => u.id))) {
+        if (!seen.has(v.message)) { seen.add(v.message); violations.push(v); }
+      }
+    }
+  }
+
   // A verb this kind of vehicle cannot carry out — a rover told to take off, a plane to
   // turn in place — is refused like a hard limit, with the reason (vehicles.ts).
   for (const unit of unitsById(world, command.units)) {
-    const why = unsupportedReason(command, unit.vehicleClass);
+    const why = unsupportedReason(command, unit.vehicleClass, unit.loadout ?? []);
     if (why) violations.push({ rule: "unsupported", message: `unsupported: ${unit.name} — ${why}` });
   }
 

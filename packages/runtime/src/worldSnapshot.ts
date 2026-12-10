@@ -3,7 +3,7 @@
 // This is the seam between the I/O world and the pure one. Everything downstream of
 // here is a pure function over this snapshot.
 
-import type { Unit, WorldState } from "@scdrone/commands";
+import type { Unit, WorldState, Zone } from "@scdrone/commands";
 import type { UnitRecord } from "./registry.js";
 import type { TelemetryCache } from "./telemetryCache.js";
 
@@ -15,6 +15,7 @@ export function buildWorldState(
   cache: TelemetryCache,
   nowMs: number,
   staleMs: number = DEFAULT_STALE_MS,
+  zones: readonly Zone[] = [],
 ): WorldState {
   const out: Unit[] = units.map((u) => {
     const s = cache.getFresh(u.sysid, nowMs, staleMs);
@@ -36,7 +37,8 @@ export function buildWorldState(
       batteryPct: s?.batteryPct ?? 0,
       armed: s?.armed ?? false,
       lastTelemetryAt: s?.receivedAt ?? 0,
+      loadout: u.loadout,
     };
   });
-  return { units: out, nowMs };
+  return { units: out, zones, nowMs };
 }

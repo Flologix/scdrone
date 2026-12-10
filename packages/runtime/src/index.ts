@@ -36,4 +36,6 @@ export { goalReached, TERMINAL, type UnitState } from "./progress.js";
 export {
   addLink, deleteLink, desiredLinks, loadLinks, setLinkEnabled, LINK_TOPICS, type LinkRow,
 } from "./links.js";
+export { deleteZone, insertZone, loadZones, parsePolygon, rowToZone, ZoneInvalid } from "./zones.js";
+export { SCHEMA_UPGRADES, upgradeSchema } from "./schema.js";
 export { preflight, PREFLIGHT_STALE_MS, type Preflight, type PreflightCheck } from "./preflight.js";

@@ -7,7 +7,7 @@ Guidance for Claude Code working in this repository.
 **scdrone** is an orchestration layer for fleets of drones and robots, driven through an RTS-style map interface. Two halves to the thesis:
 
 1. **Direct control should feel like an RTS** — marquee-select units, control groups, right-click to move, snap into formations. The interaction model is StarCraft, not a waypoint-list GCS.
-2. **Agents fly through MCP** — any MCP client connects to `/api/mcp` and gets the same nine verbs the mouse has, plus code-decided order progress. The human supervises by exception and can take any unit back.
+2. **Agents fly through MCP** — any MCP client connects to `/api/mcp` and gets the same ten verbs the mouse has, plus code-decided order progress. The human supervises by exception and can take any unit back.
 
 The long-term bet is that units carry their own edge AI, so the platform's durable job is **intent distribution, deconfliction, and human oversight at scale**. Waypoint resolution is a compatibility shim for units that can't yet think, not the main path.
 
@@ -19,6 +19,7 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 
 - `docs/superpowers/specs/2026-08-18-scdrone-design.md` — the architecture. Start here.
 - `docs/superpowers/plans/` — one implementation plan per phase, in date order.
+- `docs/superpowers/specs/2026-12-10-roles-and-tasks.md` — roles, abilities, tasks, autocast; survey is the first built.
 
 ## Status
 
@@ -30,8 +31,9 @@ scdrone is a clean-room rebuild of FLAI_GCS_Version, an earlier private project.
 | 4 — map + renderer | ✅ RTS map: marquee select, control groups, right-click move, ghost preview, VANTA chrome |
 | 5 — commander runtime | ✅ built, then **removed** (2026-11-22) in favour of the MCP endpoint |
 | 6 — live link | ✅ Fleet (order tracking, continuous orbit/follow), acks + STATUSTEXT + GPS from the bridge, MCP at `/api/mcp` |
+| 7 — roles & tasks | ✅ loadout → roles, zones, the `survey` task (lanes as a shared job, handover, path checks), smart right-click |
 
-492 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`, `mixed-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
+593 tests. SITL acceptance scripts: `sitl-smoke.mjs`, `motion-check.mjs`, `mcp-check.mjs`, `link-loss-check.mjs`, `battery-check.mjs`, `setup-check.mjs`, `mixed-check.mjs`, `survey-check.mjs`; `link-check.mjs` is the preflight for real aircraft.
 
 ## Development
 
@@ -121,7 +123,7 @@ MAVProxy, 8.5 m via the link service).
 
 ### One command vocabulary
 
-Nine verbs — `goto`, `move`, `form_up`, `takeoff`, `land`, `halt`, `orbit`, `follow`, `look_at`. Both the mouse and the LLM emit the same `Command` values into the same executor. There is exactly one execution path (`POST /api/command` → check → dispatch → log), which is what makes a second pipeline structurally impossible rather than merely discouraged. The predecessor accumulated four.
+Ten verbs — `goto`, `move`, `form_up`, `takeoff`, `land`, `halt`, `orbit`, `follow`, `look_at`, `survey`. Both the mouse and the LLM emit the same `Command` values into the same executor. There is exactly one execution path (`POST /api/command` → check → dispatch → log), which is what makes a second pipeline structurally impossible rather than merely discouraged. The predecessor accumulated four.
 
 Three rules govern the type:
 
@@ -218,6 +220,38 @@ tables, and the DO_SET_MODE they received was 12/11/4/15 for plane halt/plane
 land/rover halt/plane takeoff. `scripts/mixed-check.mjs` flies ArduPlane and ArduRover
 SITL (`SITL_PLANES=1 SITL_ROVERS=1 docker compose up -d --build --wait`) — **not yet
 run**: plane takeoff (GUIDED → ARM → NAV_TAKEOFF) is unproven on ArduPlane.
+
+### Roles, zones and tasks
+
+`commands/roles.ts`: a unit's **loadout** (`units.loadout`: camera, thermal, lidar, gripper,
+winch, sprayer, relay) decides its **roles**, derived and never stored. `commands/survey.ts`
+is the first **task** — a behaviour with phases and progress, not a destination. The
+command names a **zone** (`zones` table; drawn on the map with Z, named by agents, never
+authored by them) and an altitude; lanes, spacing and direction are derived.
+
+- **The job owns the lanes.** `surveyStep()` (pure) advances units, hands a leaver's lanes
+  to whoever finishes nearest them, and lets an idle unit take the far half of the longest
+  queue. The Fleet holds the job and steps it every tick; units are `active` until every
+  lane is flown, then `arrived` — an active survey is not `done` (orbit's is).
+- **Paths, not only waypoints.** The envelope checks targets; a lane is a long line
+  between two. Measured in SITL: a unit taken back and parked mid-lane at survey height
+  was passed at 3.3 m, with both lane ends clear. `pathObstruction()` now checks the line
+  to each waypoint against every other aircraft in 3D; a blocked unit is sent a hold at
+  its own position (it may already be flying that lane), waits, and after 20 s skips the
+  lane (`progress.skipped`, with the reason). Only a non-spacing breach stops the job.
+- **A survey never launches anything.** The bridge turns a goto to a grounded aircraft into
+  a takeoff; `check()` refuses a survey for a non-rover below 3 m (`on_ground`).
+- `check()` holds every lane end to the ceiling and fence at issue time.
+- Not built: camera triggering (needs a bridge command handler — ask first), fixed-wing
+  lanes, intent-tier task status, the other roles. Autocast is specified, not built,
+  beyond lane handover.
+- `upgradeSchema()` (`runtime/schema.ts`) brings an existing database up to init.sql at
+  startup — a desktop install's PGlite dir outlives the code that made it. When init.sql
+  gains a column or table, add it there too.
+
+`survey-check.mjs` (SITL, 4+ copters) passed 8/8: refusals, three surveyors, one taken
+back mid-job (straight up, and with `TAKEBACK=east` sideways across the lanes), every lane
+flown, closest approach 12.7 m.
 
 ### What models can and cannot do
 

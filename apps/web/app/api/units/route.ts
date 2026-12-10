@@ -28,6 +28,7 @@ export async function GET() {
         sysid: u.sysid,
         vehicle_class: u.vehicleClass,
         tier: u.tier.tier,
+        loadout: u.loadout,
         connected: w?.position != null,
         position: w?.position ?? null,
         alt_rel_m: w?.altRelM ?? null,

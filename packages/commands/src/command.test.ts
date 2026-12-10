@@ -11,16 +11,18 @@ const sample: Record<string, Command> = {
   orbit: { verb: "orbit", units: ["a"], around: { lat: 45, lng: -75 }, radius: 50 },
   follow: { verb: "follow", units: ["a"], target: "b" },
   look_at: { verb: "look_at", units: ["a"], at: { lat: 45, lng: -75 } },
+  survey: { verb: "survey", units: ["a", "b"], zone: "North Field" },
 };
 
 describe("VERBS", () => {
-  test("has exactly the nine verbs in the spec", () => {
+  test("has exactly the ten verbs in the spec", () => {
     // `move` joined the original eight in Plan 5, after measuring that a language model
     // cannot compute a destination coordinate: asked for 80 m north it emitted 10 m, and
     // it got the hemisphere sign wrong about half the time. `move` lets it state a
-    // bearing and a distance instead, and plan() does the geodesy.
+    // bearing and a distance instead, and plan() does the geodesy. `survey`, the first
+    // task, joined in the roles-and-tasks spec (2026-12-10): it names a zone, never a lane.
     expect([...VERBS].sort()).toEqual(
-      ["follow", "form_up", "goto", "halt", "land", "look_at", "move", "orbit", "takeoff"],
+      ["follow", "form_up", "goto", "halt", "land", "look_at", "move", "orbit", "survey", "takeoff"],
     );
   });
 

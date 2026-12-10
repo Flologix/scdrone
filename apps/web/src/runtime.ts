@@ -12,17 +12,19 @@
 // larger scale: two web replicas must not collide either.
 
 import {
-  Fleet, LINK_TOPICS, TelemetryCache, buildWorldState, connect, createPublisher, desiredLinks, getPool,
-  insertUnit, loadLinks, loadSiteEnvelope, loadUnits, parseTelemetry, readConfig, updateUnit,
+  DEFAULT_STALE_MS, Fleet, LINK_TOPICS, TelemetryCache, buildWorldState, connect, createPublisher, desiredLinks, getPool,
+  insertUnit, loadLinks, loadSiteEnvelope, loadUnits, loadZones, parseTelemetry, readConfig, updateUnit, upgradeSchema,
   type Config, type MqttLike, type Publisher, type UnitRecord,
 } from "@scdrone/runtime";
-import type { Envelope, VehicleClass } from "@scdrone/commands";
+import type { Envelope, VehicleClass, Zone } from "@scdrone/commands";
 
 type Runtime = {
   config: Config;
   publisher: Publisher;
   cache: TelemetryCache;
   units: () => Promise<UnitRecord[]>;
+  /** Named areas on the map, which tasks target (a survey flies one). */
+  zones: () => Promise<Zone[]>;
   world: () => Promise<ReturnType<typeof buildWorldState>>;
   /**
    * The safety envelope as it stands right now.
@@ -68,6 +70,9 @@ const holder = globalThis as unknown as Holder;
 async function start(): Promise<Runtime> {
   const config = readConfig();
   const pool = getPool(config.databaseUrl);
+  // A desktop install's database, or a Docker volume, can predate a column or table this
+  // code reads (schema.ts). Bring it up to date before anything queries it.
+  await upgradeSchema(pool).catch((err) => console.error("[runtime] schema upgrade failed:", err instanceof Error ? err.message : err));
   const cache = new TelemetryCache();
 
   const clientId = `scdrone-web-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
@@ -145,7 +150,11 @@ async function start(): Promise<Runtime> {
     }
   }
   const publisher = createPublisher(client);
-  const world = async () => buildWorldState(await units(), cache, Date.now());
+  const zones = () => loadZones(pool);
+  const world = async () => {
+    const [us, zs] = await Promise.all([units(), zones()]);
+    return buildWorldState(us, cache, Date.now(), DEFAULT_STALE_MS, zs);
+  };
   const envelope = () => loadSiteEnvelope(pool, config.envelope);
 
   const f = new Fleet({
@@ -168,7 +177,7 @@ async function start(): Promise<Runtime> {
   void publishLinks().catch((err) => console.warn("[runtime] links not published:", err.message));
 
   return {
-    config, publisher, cache, units, world, envelope, fleet: f,
+    config, publisher, cache, units, zones, world, envelope, fleet: f,
     links: { status: () => linkStatus, ports: () => linkPorts, publish: publishLinks },
   };
 }

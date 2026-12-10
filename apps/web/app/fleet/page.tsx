@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { LOADOUT_ITEMS, rolesOf } from "@scdrone/commands";
 import { ConnectPanel, useLinks } from "@/src/ui/ConnectPanel";
 
 type FleetUnit = {
@@ -16,6 +17,7 @@ type FleetUnit = {
   sysid: number;
   vehicle_class: string;
   tier: string;
+  loadout: string[];
   connected: boolean;
   alt_rel_m: number | null;
   battery_pct: number | null;
@@ -136,6 +138,20 @@ export default function Fleet() {
     await refresh();
   };
 
+  // What an aircraft carries decides what it can be told to do: a camera makes it a
+  // surveyor. One click per item, saved at once.
+  const toggleLoadout = async (u: FleetUnit, item: string) => {
+    setError(null);
+    const loadout = u.loadout.includes(item) ? u.loadout.filter((x) => x !== item) : [...u.loadout, item];
+    const r = await fetch(`/api/units/${u.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ loadout }),
+    });
+    if (!r.ok) setError((await r.json().catch(() => ({}))).error ?? "could not save the loadout");
+    await refresh();
+  };
+
   const remove = async (u: FleetUnit) => {
     setError(null);
     const r = await fetch(`/api/units/${u.id}`, { method: "DELETE" });
@@ -228,11 +244,11 @@ export default function Fleet() {
               </div>
             ) : (
               units.map((u) => (
+                <div key={u.id} style={{ borderBottom: "1px solid var(--line)" }}>
                 <div
-                  key={u.id}
                   style={{
-                    display: "flex", alignItems: "center", gap: 14, padding: "11px 14px",
-                    borderBottom: "1px solid var(--line)", fontFamily: "var(--mono)", fontSize: 12.5,
+                    display: "flex", alignItems: "center", gap: 14, padding: "11px 14px 6px",
+                    fontFamily: "var(--mono)", fontSize: 12.5,
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
@@ -256,6 +272,31 @@ export default function Fleet() {
                   >
                     Remove
                   </button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, padding: "0 14px 11px 36px", fontFamily: "var(--mono)", fontSize: 11 }}>
+                  <span style={{ color: "var(--dim)", marginRight: 4 }}>carries</span>
+                  {LOADOUT_ITEMS.map((item) => {
+                    const on = u.loadout.includes(item);
+                    return (
+                      <button
+                        key={item}
+                        className="btn"
+                        aria-pressed={on}
+                        onClick={() => void toggleLoadout(u, item)}
+                        style={{
+                          padding: "2px 8px", fontSize: 11,
+                          color: on ? "var(--paper)" : "var(--dim)",
+                          borderColor: on ? "var(--signal)" : "var(--line)",
+                        }}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                  <span style={{ color: "var(--muted)", marginLeft: 6 }}>
+                    {rolesOf(u.loadout).length ? `→ ${rolesOf(u.loadout).join(", ")}` : ""}
+                  </span>
+                </div>
                 </div>
               ))
             )}

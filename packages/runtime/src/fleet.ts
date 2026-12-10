@@ -27,6 +27,7 @@
 import {
   PLATFORM_MODES, RECOVERY_VERB, type VehicleClass,
   clearLandingSpot, distanceMeters, isContinuous, landingBlockers, orbitPhases, orbitStep, plan, targetViolations,
+  pathObstruction, startSurvey, surveyComplete, surveyProgress, surveySkip, surveyStep, surveyTargets, type SurveyJob,
   type Command, type ContinuousCommand, type Envelope, type Issuer, type Order,
   type TelemetrySample, type UnitTarget, type Verdict, type WorldState,
 } from "@scdrone/commands";
@@ -78,6 +79,8 @@ export type OrderStatus = {
   done: boolean;
   units: UnitProgress[];
   events: OrderEvent[];
+  /** How much of a task is done — a survey's lanes. Absent for plain orders. */
+  progress?: { done: number; total: number; of: string; skipped?: number };
 };
 
 type Tracked = {
@@ -91,13 +94,22 @@ type Tracked = {
   approved: boolean;
 };
 
+/** Orders the Fleet keeps working after dispatch: orbit and follow, and the survey job. */
+type TaskCommand = ContinuousCommand | Extract<Command, { verb: "survey" }>;
+
 type Task = {
   orderId: string;
-  command: ContinuousCommand;
+  command: TaskCommand;
   units: Set<string>;
   phases: Map<string, number>;
   startedAt: number | null;
   lastSentAt: number;
+  /** A survey's lanes and who is flying which (survey.ts). */
+  job?: SurveyJob;
+  /** The setpoints last sent, so a survey sends as soon as one changes, not on the next period. */
+  lastKey?: string | undefined;
+  /** When each survey unit's waypoint became blocked, while it stays blocked. */
+  blockedSince?: Map<string, number>;
 };
 
 /** Telemetry older than this marks a unit stale. */
@@ -106,6 +118,12 @@ const STALE_MS = 3_000;
 const TASK_PERIOD_MS = 1_000;
 /** An orbit starts turning once every unit is on the ring, or after this long regardless. */
 const ORBIT_START_MAX_WAIT_MS = 60_000;
+/**
+ * How long a survey unit waits on a blocked waypoint before it skips that lane. Long
+ * enough for an operator to move whatever is in the way; short enough that the job does
+ * not sit until a battery runs down, which is what waiting forever did in SITL.
+ */
+const SURVEY_BLOCKED_GIVE_UP_MS = 20_000;
 /** Orders kept in memory for status queries. The database keeps the full history. */
 const MAX_TRACKED = 500;
 /** An autopilot's explanation arriving this soon after a refusal is attached to it. */
@@ -281,7 +299,14 @@ export class Fleet {
         this.#supersede(p.unitId, result.orderId, now);
         this.#owner.set(p.unitId, result.orderId);
       }
-      if (isContinuous(order.command)) this.#startTask(result.orderId, order.command, [...targets.values()]);
+      const cmd = order.command;
+      if (isContinuous(cmd) || cmd.verb === "survey") {
+        // Only the units it reached: one the envelope or the publish dropped is not on the job.
+        const reached = unitProgress.filter((p) => p.state === "sent").map((p) => p.unitId);
+        this.#startTask(result.orderId, { ...cmd, units: reached } as TaskCommand, [...targets.values()], world);
+        const job = this.#tasks.get(result.orderId)?.job;
+        if (job) status.progress = laneProgress(job);
+      }
       // Acks that beat the order's registration, replayed in arrival order.
       for (const p of unitProgress) {
         const sysid = sysidOf.get(p.unitId);
@@ -457,6 +482,10 @@ export class Fleet {
     const envelope = await this.#deps.envelope();
 
     for (const task of [...this.#tasks.values()]) {
+      if (task.job) {
+        await this.#stepSurvey(task, world, envelope, now);
+        continue;
+      }
       if (now - task.lastSentAt < TASK_PERIOD_MS) continue;
       const command = { ...task.command, units: [...task.units] } as ContinuousCommand;
 
@@ -597,7 +626,105 @@ export class Fleet {
     });
   }
 
-  #startTask(orderId: string, command: ContinuousCommand, targets: UnitTarget[]): void {
+  /**
+   * One tick of a survey: advance the job every tick (so a unit moves on the moment it
+   * reaches a lane end), send setpoints when they change or the period is up, and finish
+   * the order when every lane is flown. Each setpoint is held to the envelope, as orbit's are.
+   */
+  async #stepSurvey(task: Task, world: WorldState, envelope: Envelope, now: number): Promise<void> {
+    const tracked = this.#orders.get(task.orderId);
+    task.job = surveyStep(task.job!, world, [...task.units]);
+    const job = task.job;
+    const progress = surveyProgress(job);
+    if (tracked) {
+      tracked.status.progress = laneProgress(job);
+      for (const p of tracked.status.units) {
+        const left = job.queues[p.unitId]?.length;
+        if (p.state === "active" && left != null) p.detail = left ? `${left} lane${left === 1 ? "" : "s"} left` : "holding — its lanes are flown";
+      }
+    }
+
+    if (surveyComplete(job)) {
+      this.#tasks.delete(task.orderId);
+      if (tracked) {
+        for (const p of tracked.status.units) {
+          const summary = progress.skipped
+            ? `survey complete: ${progress.done} of ${progress.total} lanes flown, ${progress.skipped} skipped — ${Object.values(job.skipped).join("; ")}`
+            : `survey complete: ${progress.total} lanes`;
+          if (task.units.has(p.unitId) && !TERMINAL.has(p.state)) this.#set(tracked, p, "arrived", summary, now);
+        }
+      }
+      return;
+    }
+
+    const targets = surveyTargets(job, world);
+    const key = JSON.stringify(targets.map((t) => [t.unitId, t.at]));
+    if (key === task.lastKey && now - task.lastSentAt < TASK_PERIOD_MS) return;
+
+    const command = { ...task.command, units: [...task.units] } as TaskCommand;
+    const violations = targetViolations(targets, envelope, world, command.units);
+    if (violations.some((v) => v.rule !== "min_spacing")) {
+      await this.#halt(task, `stopped: ${violations.map((x) => x.message).join("; ")}`);
+      return;
+    }
+    // A unit whose waypoint, or the line to it, comes too close to another aircraft holds
+    // where it is instead of stopping the job. The usual cause is a unit that left the job
+    // and is holding on its old lane — which has just been handed to someone else. Lanes
+    // are long, so the line matters as much as its ends (pathObstruction). Measured in the
+    // Fleet test: stopping the whole survey there left a lane unflown. The unit waits,
+    // says why, goes on once the way is clear, and skips the lane if it stays blocked.
+    const blocked = new Map<string, string>();
+    if (violations.length > 0) {
+      for (const t of targets) {
+        const v = targetViolations([t], envelope, world, command.units)[0];
+        if (v) blocked.set(t.unitId, v.message);
+      }
+      for (let i = 0; i < targets.length; i++) {
+        for (let j = i + 1; j < targets.length; j++) {
+          const v = targetViolations([targets[i]!, targets[j]!], envelope, world, command.units).find((x) => x.message.includes("↔"));
+          if (v) { blocked.set(targets[i]!.unitId, v.message); blocked.set(targets[j]!.unitId, v.message); }
+        }
+      }
+    }
+    for (const t of targets) {
+      if (blocked.has(t.unitId)) continue;
+      const hit = pathObstruction(t, world, envelope.minSpacingM);
+      if (hit) blocked.set(t.unitId, `path: ${t.unitId} would pass ${hit.distanceM.toFixed(1)} m from ${hit.unitId}, floor is ${envelope.minSpacingM} m`);
+    }
+    if (blocked.size > 0) {
+      for (const [id, why] of blocked) blocked.set(id, this.#named(why));
+      for (const p of tracked?.status.units ?? []) {
+        const why = blocked.get(p.unitId);
+        if (why && !TERMINAL.has(p.state)) p.detail = `waiting — ${why}`;
+      }
+    }
+    // Blocked too long: skip that lane rather than wait on it for good.
+    const since = (task.blockedSince ??= new Map());
+    for (const id of [...since.keys()]) if (!blocked.has(id)) since.delete(id);
+    for (const [id, why] of blocked) {
+      if (!since.has(id)) { since.set(id, now); continue; }
+      if (now - since.get(id)! < SURVEY_BLOCKED_GIVE_UP_MS) continue;
+      task.job = surveySkip(task.job!, id, `${this.#named(id)} skipped a lane: ${why}`);
+      since.delete(id);
+      task.lastKey = undefined;
+    }
+    // A blocked unit is told to hold where it is — not merely sent nothing, because it may
+    // already be flying the lane the obstruction is on. Like halt, a hold does not move it
+    // toward anything, so it is not held to spacing.
+    const here = new Map(world.units.map((u) => [u.id, u]));
+    const out = targets.map((t) => {
+      if (!blocked.has(t.unitId)) return t;
+      const u = here.get(t.unitId);
+      return u?.position ? { unitId: t.unitId, at: u.position, altRelM: t.altRelM == null ? null : u.altRelM, facingDeg: null } : null;
+    }).filter((t): t is UnitTarget => t != null);
+    task.lastSentAt = now;
+    // A blocked unit is re-checked every tick, not every period.
+    task.lastKey = blocked.size ? undefined : key;
+    if (out.length === 0) return;
+    await this.#send(command, out, this.#unitCache, this.#deps.publisher, { commandPrefix: this.#deps.commandPrefix }, world);
+  }
+
+  #startTask(orderId: string, command: TaskCommand, targets: UnitTarget[], world: WorldState): void {
     const units = new Set(command.units);
     this.#tasks.set(orderId, {
       orderId,
@@ -607,6 +734,8 @@ export class Fleet {
       startedAt: null,
       // The initial setpoints just went out through executeOrder.
       lastSentAt: this.#now(),
+      // The same pure function check() and plan() ran, so the lanes are the ones approved.
+      ...(command.verb === "survey" ? { job: startSurvey(command, world) } : {}),
     });
   }
 
@@ -649,6 +778,13 @@ export class Fleet {
     }
   }
 
+  /** A message with unit ids replaced by names, for an operator or agent to read. */
+  #named(text: string): string {
+    let out = text;
+    for (const u of this.#unitCache) out = out.split(u.id).join(u.name);
+    return out;
+  }
+
   #sysidOf(unitId: string): number | null {
     return this.#unitCache.find((u) => u.id === unitId)?.sysid ?? null;
   }
@@ -659,10 +795,19 @@ export class Fleet {
 }
 
 function isDone(s: OrderStatus): boolean {
-  return s.units.every((u) => TERMINAL.has(u.state) || u.state === "active" || u.state === "queued");
+  // An orbit that has settled is as done as it gets; a survey under way is not — it is
+  // done when its last lane is flown, and its units arrive.
+  const settled = s.command.verb !== "survey";
+  return s.units.every((u) => TERMINAL.has(u.state) || (settled && u.state === "active") || u.state === "queued");
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** A survey's progress as an order reports it; `skipped` only once a lane has been. */
+function laneProgress(job: SurveyJob): NonNullable<OrderStatus["progress"]> {
+  const p = surveyProgress(job);
+  return { done: p.done, total: p.total, of: "lanes", ...(p.skipped ? { skipped: p.skipped } : {}) };
+}
 
 /** What a timed-out unit was short of, in the terms of its order. */
 function shortfall(command: Command, t: UnitTarget | undefined, s: TelemetrySample | null): string | null {

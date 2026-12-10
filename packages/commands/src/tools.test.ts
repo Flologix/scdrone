@@ -133,6 +133,7 @@ describe("parseToolCall", () => {
       orbit: { units: ["a"], lat: 45, lng: -75, radius: 50 },
       follow: { units: ["a"], target: "b" },
       look_at: { units: ["a"], lat: 45, lng: -75 },
+      survey: { units: ["a"], zone: "North Field" },
     };
     for (const verb of VERBS) {
       expect(parseToolCall(verb, args[verb]!).verb).toBe(verb);

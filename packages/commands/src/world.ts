@@ -7,6 +7,7 @@
 import type { VehicleClass } from "./formationGeometry.js";
 import type { LatLng, Meters, UnitId } from "./types.js";
 import type { PositionedUnit } from "./slots.js";
+import type { Zone } from "./survey.js";
 import type { Vec3 } from "./vec3.js";
 
 /**
@@ -39,12 +40,16 @@ export type Unit = {
   velocity: Vec3;
   batteryPct: number;
   armed: boolean;
+  /** What it carries (roles.ts). Absent means unknown, which unlocks nothing. */
+  loadout?: readonly string[];
   /** Epoch ms of the most recent telemetry. */
   lastTelemetryAt: number;
 };
 
 export type WorldState = {
   units: readonly Unit[];
+  /** Named areas tasks can target. Absent where nothing needs them (most tests). */
+  zones?: readonly Zone[];
   /** Epoch ms this snapshot represents. Injected rather than read from a clock. */
   nowMs: number;
 };

@@ -4,7 +4,7 @@
 // log. There is exactly one of these, which is what makes a second execution pipeline
 // structurally impossible rather than merely discouraged.
 
-import { parseToolCall, type Command, type Order } from "@scdrone/commands";
+import { parseToolCall, rolesOf, type Command, type Order } from "@scdrone/commands";
 import { getRuntime } from "@/src/runtime";
 
 // Next.js reads these two exported names specifically. `runtime` is why the import
@@ -90,6 +90,7 @@ export async function GET() {
       const s = sysid == null ? null : rt.cache.get(sysid);
       return {
         id: u.id, name: u.name, sysid, position: u.position,
+        vehicle_class: u.vehicleClass, loadout: u.loadout ?? [], roles: rolesOf(u.loadout ?? []),
         alt_rel_m: u.altRelM, battery_pct: u.batteryPct, armed: u.armed,
         heading_deg: s?.headingDeg ?? null, speed_mps: s?.speedMps ?? null,
         velocity_enu: s?.velocityENU ?? null, mode: s?.mode ?? null, ekf_ok: s?.ekfOk ?? null,

@@ -1,7 +1,7 @@
 # Agents and MCP
 
 Any agent that speaks the Model Context Protocol — Claude Code, Marv, your own — can set up
-and fly the fleet. It gets the same nine orders as the mouse, tools to connect radios and
+and fly the fleet. It gets the same ten orders as the mouse, tools to connect radios and
 check aircraft, and code-decided answers to "did it happen?".
 
 scdrone does not contain an AI. It is an MCP server; the intelligence connects to it. That
@@ -46,8 +46,8 @@ Ask in plain language; the agent picks the tools.
 | | Tools |
 |---|---|
 | See | `get_fleet`, `get_order` |
-| Fly | `takeoff`, `land`, `halt`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at` |
-| Set up | `list_connections`, `connect`, `disconnect`, `add_aircraft`, `rename_aircraft`, `preflight` |
+| Fly | `takeoff`, `land`, `halt`, `goto`, `move`, `form_up`, `orbit`, `follow`, `look_at`, `survey` |
+| Set up | `list_connections`, `connect`, `disconnect`, `add_aircraft`, `rename_aircraft`, `set_loadout`, `preflight` |
 
 Full arguments and results: [MCP tools reference](../reference/mcp-tools.md).
 

@@ -11,6 +11,7 @@
 
 import { VERBS, type Command } from "./command.js";
 import type { VehicleClass } from "./formationGeometry.js";
+import { canDo } from "./roles.js";
 
 type Verb = Command["verb"];
 
@@ -34,6 +35,7 @@ const CANNOT: Record<VehicleClass, Partial<Record<Verb, string>>> = {
     form_up: "fixed-wing aircraft cannot hold a formation slot — they cannot stop",
     follow: "fixed-wing aircraft cannot hold station on another aircraft",
     look_at: "fixed-wing aircraft cannot turn in place",
+    survey: "fixed-wing aircraft cannot fly survey lanes yet — they need turn-aware planning",
   },
 };
 
@@ -51,10 +53,16 @@ export const ORBIT_MIN_RADIUS_M: Record<VehicleClass, number> = {
   fixed_wing: 80,
 };
 
-/** Why `vehicleClass` cannot carry out `command`, or null if it can. */
-export function unsupportedReason(command: Command, vehicleClass: VehicleClass): string | null {
+/**
+ * Why this unit cannot carry out `command`, or null if it can. `loadout` matters only to
+ * abilities that need equipment; leave it out where only the vehicle class is known.
+ */
+export function unsupportedReason(command: Command, vehicleClass: VehicleClass, loadout?: readonly string[]): string | null {
   const why = CANNOT[vehicleClass][command.verb];
   if (why) return why;
+  if (command.verb === "survey" && loadout && !canDo("survey", loadout)) {
+    return "surveying needs a camera, thermal camera or lidar in its loadout";
+  }
   if (command.verb === "orbit" && command.radius < ORBIT_MIN_RADIUS_M[vehicleClass]) {
     return `a ${VEHICLE_LABEL[vehicleClass]} needs an orbit radius of at least ${ORBIT_MIN_RADIUS_M[vehicleClass]} m, asked for ${command.radius} m`;
   }

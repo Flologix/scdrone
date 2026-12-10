@@ -164,3 +164,58 @@ export function drawOwnerHalo(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.stroke();
   ctx.globalAlpha = 1;
 }
+
+/**
+ * A zone: a named area tasks target. Outlined rather than filled, so the imagery under it
+ * stays readable; `hot` when the pointer's order would survey it, `draft` while drawn.
+ */
+export function drawZone(
+  ctx: CanvasRenderingContext2D,
+  pts: ReadonlyArray<{ x: number; y: number }>,
+  name: string | null,
+  opts: { hot?: boolean; draft?: boolean } = {},
+): void {
+  if (pts.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = opts.hot ? UNIT_COLORS.signal : "rgba(236,234,226,0.7)";
+  ctx.fillStyle = opts.hot ? "rgba(232,163,61,0.10)" : "rgba(236,234,226,0.04)";
+  ctx.lineWidth = opts.hot ? 1.5 : 1;
+  if (opts.draft) ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(pts[0]!.x, pts[0]!.y);
+  for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+  if (!opts.draft) ctx.closePath();
+  if (!opts.draft) ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (opts.draft) {
+    ctx.fillStyle = UNIT_COLORS.signal;
+    for (const p of pts) ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+  }
+  if (name) {
+    const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+    const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    ctx.font = "500 11px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(10,10,9,0.65)";
+    const w = ctx.measureText(name).width + 10;
+    ctx.fillRect(cx - w / 2, cy - 9, w, 17);
+    ctx.fillStyle = opts.hot ? UNIT_COLORS.signal : "rgba(236,234,226,0.9)";
+    ctx.fillText(name, cx, cy + 3.5);
+  }
+  ctx.restore();
+}
+
+/** One survey lane in the preview: where a unit will fly, before the order is given. */
+export function drawLane(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+  ctx.strokeStyle = UNIT_COLORS.signal;
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}

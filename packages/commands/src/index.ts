@@ -93,6 +93,12 @@ export { formationOffsets } from "./formationOffsets.js";
 export { closestApproach, DEFAULT_HORIZON_S, type Approach, type Kinematic } from "./cpa.js";
 export { normalize as normalizeUtterance, parseUtterance, readNumber, voiceReply, VOICE_DEFAULTS, type VoiceContext, type VoiceResult, type VoiceUnit } from "./voice.js";
 export {
+  CAMERA_HFOV_DEG, laneSpacingM, splitStrips, startSurvey, SURVEY_DEFAULT_ALT_M, SURVEY_REACHED_M, SURVEY_SIDELAP,
+  pathObstruction, surveyComplete, surveyLanes, surveyProgress, surveySkip, surveyStep, surveyTargets, surveyWaypoints,
+  type Lane, type Leg, type SurveyJob, type Zone,
+} from "./survey.js";
+export { ABILITY_NEEDS, canDo, isLoadoutItem, LOADOUT_ITEMS, rolesOf, type Ability, type LoadoutItem } from "./roles.js";
+export {
   ARDUPILOT_MODES, HALT_MODE, LAND_MODE, ORBIT_MIN_RADIUS_M, PLATFORM_MODES, RECOVERY_VERB, SUPPORTED_VERBS,
   unsupportedReason, VEHICLE_LABEL,
 } from "./vehicles.js";

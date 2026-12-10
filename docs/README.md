@@ -14,6 +14,7 @@ orders for an operator's hands-free HUD — with one safety envelope over all th
 | [Getting started](guide/getting-started.md) | Install the desktop app, or run it from source or Docker. Fly your first simulated drone. |
 | [Connecting aircraft](guide/connecting-aircraft.md) | USB flight controllers, SiK/LoRa radios, Wi-Fi bridges, MANET mesh radios, simulators. |
 | [Flying](guide/flying.md) | The map: selecting, control groups, moving, formations, takeoff and landing, approvals. |
+| [Roles, zones and surveys](guide/tasks.md) | What a unit carries decides what it can do. Draw a zone, right-click it with surveyors. |
 | [Spoken orders](guide/voice.md) | Push-to-talk voice commands — what you can say, and how confirmation works. |
 | [Agents and MCP](guide/agents.md) | Let Claude, Marv or any MCP client set up and fly the fleet. |
 | [Safety](guide/safety.md) | The envelope, approvals, the battery watchdog, link loss, and autopilot failsafes. |

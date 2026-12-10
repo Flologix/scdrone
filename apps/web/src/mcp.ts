@@ -16,7 +16,7 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { commandTools, isVerb, parseToolCall, type Order } from "@scdrone/commands";
+import { commandTools, distanceMeters, isVerb, laneSpacingM, parseToolCall, rolesOf, surveyLanes, SURVEY_DEFAULT_ALT_M, type Order, type Zone } from "@scdrone/commands";
 import { UnitsHeld, type OrderStatus } from "@scdrone/runtime";
 import { getRuntime } from "./runtime";
 import { callSetupTool, isSetupTool, setupTools } from "./mcpSetup";
@@ -51,7 +51,7 @@ function tools() {
     {
       name: "get_fleet",
       description:
-        "Every aircraft with live telemetry: id, name, position, altitude above home, heading, speed, battery, armed, flight mode, GPS fix, telemetry age, and which order currently owns it. Also the site's safety envelope (home, geofence radius, altitude ceiling, minimum spacing, battery reserve) and any orbit/follow being held. Call this first.",
+        "Every aircraft with live telemetry: id, name, position, altitude above home, heading, speed, battery, armed, flight mode, GPS fix, telemetry age, loadout and roles (a surveyor can survey), and which order currently owns it. Also the zones drawn on the map (what survey targets), the site's safety envelope (home, geofence radius, altitude ceiling, minimum spacing, battery reserve) and any orbit/follow/survey being held. Call this first.",
       inputSchema: { type: "object" as const, properties: {}, additionalProperties: false },
     },
     {
@@ -82,6 +82,7 @@ function present(status: OrderStatus, names: Map<string, string>): Json {
     verb: status.command.verb,
     verdict: status.verdict,
     done: status.done,
+    ...(status.progress ? { progress: `${status.progress.done} of ${status.progress.total} ${status.progress.of}${status.progress.skipped ? `, ${status.progress.skipped} skipped` : ""}` } : {}),
     units: status.units.map((u) => ({
       id: u.unitId, name: names.get(u.unitId) ?? u.unitId, state: u.state,
       ...(u.detail ? { detail: u.detail } : {}),
@@ -145,15 +146,18 @@ export function createMcpServer(agentOverride: string | null, sessionId: () => s
             // The autopilot's own "would arm": check this before a takeoff on the ground.
             ready_to_arm: s?.prearmOk ?? null,
             telemetry_age_ms: world.nowMs - u.lastTelemetryAt,
+            loadout: u.loadout ?? [], roles: rolesOf(u.loadout ?? []),
             order_id: rt.fleet.ownerOf(u.id),
             controlled_by: owners.get(u.id) ?? null,
           };
         });
+      const zones = (world.zones ?? []).map(describeZone);
       const silent = registry.filter((r) => !units.some((u) => u.id === r.id)).map((r) => r.name);
       return text({
         you_are: agentId(),
         units,
         ...(silent.length ? { registered_but_silent: silent } : {}),
+        zones,
         envelope: {
           home: env.home, geofence_radius_m: env.geofenceRadiusM, alt_ceiling_m: env.altCeilingM,
           alt_floor_m: env.altFloorM, min_spacing_m: env.minSpacingM,
@@ -229,3 +233,23 @@ export function createMcpServer(agentOverride: string | null, sessionId: () => s
 }
 
 const round = (n: number, dp: number) => Math.round(n * 10 ** dp) / 10 ** dp;
+
+/**
+ * A zone as an agent needs it: its name, roughly where and how big, and what a survey of
+ * it would take — enough to choose an altitude without seeing the map. No corner list:
+ * the agent names zones, it never draws them.
+ */
+function describeZone(z: Zone) {
+  const lats = z.polygon.map((p) => p.lat);
+  const lngs = z.polygon.map((p) => p.lng);
+  const c = { lat: lats.reduce((a, b) => a + b, 0) / lats.length, lng: lngs.reduce((a, b) => a + b, 0) / lngs.length };
+  const ns = distanceMeters(Math.min(...lats), c.lng, Math.max(...lats), c.lng);
+  const ew = distanceMeters(c.lat, Math.min(...lngs), c.lat, Math.max(...lngs));
+  let lanes = 0;
+  try { lanes = surveyLanes(z.polygon, laneSpacingM(SURVEY_DEFAULT_ALT_M)).length; } catch { /* a degenerate zone has none */ }
+  return {
+    name: z.name, center: { lat: round(c.lat, 6), lng: round(c.lng, 6) },
+    extent_m: { north_south: Math.round(ns), east_west: Math.round(ew) },
+    [`survey_lanes_at_${SURVEY_DEFAULT_ALT_M}m`]: lanes,
+  };
+}

@@ -28,6 +28,7 @@ Command shapes (`packages/commands/src/command.ts`):
 | `orbit` | `around: {lat, lng}`, `radius` |
 | `follow` | `target` |
 | `look_at` | `at: {lat, lng}` |
+| `survey` | `zone` (name or id), `alt?` |
 
 Returns `order_id`, `verdict` (`pass`, `violate`, `exceeds-authority`), `dispatched`, and
 `violations` or `reasons`.
@@ -36,13 +37,15 @@ Returns `order_id`, `verdict` (`pass`, `violate`, `exceeds-authority`), `dispatc
 
 Every registered unit with live telemetry: `id`, `name`, `sysid`, `position`, `alt_rel_m`,
 `battery_pct`, `armed`, `heading_deg`, `speed_mps`, `velocity_enu`, `mode`, `ekf_ok`,
-`gps_fix`, `gps_sats`, `prearm_ok`, `order_id`, `telemetry_age_ms`.
+`gps_fix`, `gps_sats`, `prearm_ok`, `vehicle_class`, `loadout`, `roles`, `order_id`,
+`telemetry_age_ms`.
 
 ### `GET /api/orders` · `GET /api/orders/:id`
 
 The audit log, newest first (`command`, `issued_by`, `verdict`, `dispatched`, `approval`,
 `issued_at`), and one order's live progress: `orderId`, `verdict`, `done`, and per-unit
-`unitId`, `state`, `detail`, `distanceM`, `stale`, with recent autopilot `events`. (MCP's
+`unitId`, `state`, `detail`, `distanceM`, `stale`, with recent autopilot `events`, and
+`progress` (`done`, `total`, `of: "lanes"`, `skipped?`) for a survey. (MCP's
 `get_order` is the same, with names joined in.) Progress is kept in memory for the last
 500 orders; the audit log keeps everything.
 
@@ -63,6 +66,12 @@ Which agents control which units, and held orbits/follows.
 | `POST /api/units` | `{ name, sysid, vehicle_class? }` |
 | `PATCH /api/units/:id` | `{ name?, sysid?, vehicle_class? }` |
 | `DELETE /api/units/:id` | only when it is not connected |
+
+## Zones
+
+`GET /api/zones` — every zone: `id`, `name`, `polygon` (`[{lat, lng}, …]`).
+`POST /api/zones` `{name, polygon: [[lat, lng], …]}` — three or more corners; 400 `bad_zone`
+with the reason otherwise. `DELETE /api/zones/:id` — a survey already flying keeps its lanes.
 
 ## Connections (desktop app)
 
